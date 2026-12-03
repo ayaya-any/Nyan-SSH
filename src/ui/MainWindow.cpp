@@ -17,6 +17,8 @@
 #include <QAction>
 #include <QAbstractButton>
 #include <QApplication>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QCursor>
@@ -227,6 +229,10 @@ MainWindow::MainWindow(QWidget *parent)
     m_sessionSaveTimer->setInterval(350);
     connect(m_sessionSaveTimer, &QTimer::timeout, this, &MainWindow::flushSessionSave);
 
+    m_sessionSaveWatcher = new QFutureWatcher<QString>(this);
+    connect(m_sessionSaveWatcher, &QFutureWatcher<QString>::finished, this,
+            &MainWindow::handleSessionSaveFinished);
+
     m_libraryRefreshTimer = new QTimer(this);
     m_libraryRefreshTimer->setSingleShot(true);
     m_libraryRefreshTimer->setInterval(120);
@@ -239,7 +245,7 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
-    flushSessionSave();
+    flushSessionSaveBlocking();
     saveWindowState();
     m_settings.save();
 }
@@ -486,13 +492,62 @@ void MainWindow::scheduleSessionSave()
 
 void MainWindow::flushSessionSave()
 {
-    if (!m_sessionDirty)
+    if (!m_sessionDirty || m_sessionSaveInFlight)
         return;
+
+    if (!m_sessionSaveWatcher) {
+        m_sessionDirty = false;
+        QString error;
+        if (!m_sessions.save(&error)) {
+            m_sessionDirty = true;
+            showSnackbar(error);
+        }
+        return;
+    }
+
     m_sessionDirty = false;
-    QString error;
-    if (!m_sessions.save(&error)) {
+    m_sessionSaveInFlight = true;
+    const QString path = m_sessions.path();
+    const QVector<SessionProfile> snapshot = m_sessions.profiles();
+    m_sessionSaveWatcher->setFuture(QtConcurrent::run([path, snapshot]() -> QString {
+        QString error;
+        if (!SessionStore::writeSnapshot(path, snapshot, &error))
+            return error;
+        return {};
+    }));
+}
+
+void MainWindow::handleSessionSaveFinished()
+{
+    if (!m_sessionSaveInFlight || !m_sessionSaveWatcher)
+        return;
+
+    m_sessionSaveInFlight = false;
+    const QString error = m_sessionSaveWatcher->result();
+    if (!error.isEmpty()) {
         m_sessionDirty = true;
         showSnackbar(error);
+        return;
+    }
+
+    if (m_sessionDirty)
+        flushSessionSave();
+}
+
+void MainWindow::flushSessionSaveBlocking()
+{
+    if (!m_sessionSaveWatcher) {
+        flushSessionSave();
+        return;
+    }
+
+    if (!m_sessionSaveInFlight && m_sessionDirty)
+        flushSessionSave();
+    while (m_sessionSaveInFlight) {
+        m_sessionSaveWatcher->waitForFinished();
+        handleSessionSaveFinished();
+        if (!m_sessionSaveInFlight)
+            break;
     }
 }
 
@@ -1195,7 +1250,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     }
 
     m_closing = true;
-    flushSessionSave();
+    flushSessionSaveBlocking();
     saveWindowState();
     m_settings.save();
     closeAllTabs();

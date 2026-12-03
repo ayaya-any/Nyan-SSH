@@ -3,16 +3,19 @@
 #include "core/SessionProfile.h"
 
 #include <QWidget>
-#include <QHash>
+#include <QVariant>
 #include <QVector>
 
 class QLabel;
-class QVBoxLayout;
+class QListView;
+class QStackedWidget;
+class QWidget;
 
 namespace nyan::ui {
 
 class MIconButton;
 class MTextField;
+class SessionListModel;
 
 class Sidebar : public QWidget {
     Q_OBJECT
@@ -39,21 +42,21 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
-    void rebuild();
     void applyFilter();
+    void updateListState();
+    void showContextMenu(const QPoint &position);
 
-    QHash<QString, QWidget *> m_cards;
+    SessionListModel *m_listModel = nullptr;
+    QListView *m_listView = nullptr;
+    QStackedWidget *m_listStack = nullptr;
+    QWidget *m_emptyPage = nullptr;
+    QLabel *m_emptyLabel = nullptr;
+    QVector<SessionProfile> m_profiles;
     quint64 m_profilesFingerprint = 0;
     bool m_profilesFingerprintValid = false;
-    QHash<QString, QString> m_cardSignatures;
-
-    QVector<SessionProfile> m_profiles;
     QWidget *m_expanded = nullptr;
     QWidget *m_rail = nullptr;
     MTextField *m_search = nullptr;
-    QVBoxLayout *m_listLayout = nullptr;
-    QWidget *m_listContainer = nullptr;
-    QLabel *m_emptyLabel = nullptr;
     QLabel *m_countLabel = nullptr;
     QLabel *m_footerLabel = nullptr;
     QLabel *m_footerDot = nullptr;

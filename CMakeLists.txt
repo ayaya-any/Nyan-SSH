@@ -22,14 +22,14 @@ if(QT_ROOT)
     list(PREPEND CMAKE_PREFIX_PATH "${QT_ROOT}")
 endif()
 
-find_package(Qt6 6.10 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Core Gui Widgets Svg Network Concurrent)
 qt_standard_project_setup(REQUIRES 6.5)
 set(CMAKE_AUTORCC ON)
 option(NYAN_ALLOW_QT_610 "Allow CI builds against the public Qt 6.10.3 archive" OFF)
 # The public aqt archive still has 6.10.3 as its newest build.  Local builds
 # keep the 6.12 requirement unless CI explicitly opts into the fallback.
 if(NOT NYAN_ALLOW_QT_610)
-    find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Svg Network Concurrent)
 endif()
 
 # ---- OpenSSL ----------------------------------------------------------------
@@ -160,7 +160,7 @@ qt_add_library(nyan_ui STATIC
     src/ui/WelcomePage.h
     resources/resources.qrc
 )
-target_link_libraries(nyan_ui PUBLIC nyan_core Qt6::Widgets Qt6::Svg Qt6::Network)
+target_link_libraries(nyan_ui PUBLIC nyan_core Qt6::Widgets Qt6::Svg Qt6::Network Qt6::Concurrent)
 if(WIN32)
     target_link_libraries(nyan_ui PRIVATE dwmapi)
 endif()
@@ -231,6 +231,11 @@ if(NYAN_BUILD_TESTS)
     target_link_libraries(nyan_file_model_bench PRIVATE nyan_ui)
     set_target_properties(nyan_file_model_bench PROPERTIES WIN32_EXECUTABLE OFF)
     nyan_copy_openssl_runtime(nyan_file_model_bench)
+
+    qt_add_executable(nyan_session_store_bench tests/bench/session_store_benchmark.cpp)
+    target_link_libraries(nyan_session_store_bench PRIVATE nyan_core)
+    set_target_properties(nyan_session_store_bench PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_session_store_bench)
 
     qt_add_executable(nyan_sidebar_bench tests/bench/sidebar_benchmark.cpp)
     target_link_libraries(nyan_sidebar_bench PRIVATE nyan_ui)

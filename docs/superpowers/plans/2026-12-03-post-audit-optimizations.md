@@ -18,3 +18,14 @@
 - [x] **Task 6:** Cache CommandCompletion candidates and use `partial_sort` for limited results.
 - [x] **Task 7:** Sort SFTP directory entries on the worker thread and trust the order in the model for default name sorting.
 - [x] **Verification:** Clean Release build, full test suite, terminal/file-model/sidebar/SFTP benchmarks.
+
+## Follow-up: Virtualization and Persistence
+
+- [x] **Task 8:** Replace sidebar session widgets with a `QListView`, list model and painted delegate.
+- [x] **Task 9:** Move sidebar search filtering into the model with precomputed case-folded keys.
+- [x] **Task 10:** Add model-level sidebar tests for sorting, filtering, click activation and reset avoidance.
+- [x] **Task 11:** Add `SessionStore::writeSnapshot()` and move JSON serialization/file commit to a QtConcurrent worker.
+- [x] **Task 12:** Add a 1,000/5,000-profile session persistence benchmark.
+- [x] **Task 13:** Re-evaluate the SFTP transfer buffer over five rounds and switch the default to 256 KiB.
+- [x] **Task 14:** Replace terminal changed-row `QSet<int>` tracking with a compact 64-bit bitmap.
+- [x] **Verification:** Clean Release build, full test suite, sidebar/session-store/SFTP/terminal benchmarks.

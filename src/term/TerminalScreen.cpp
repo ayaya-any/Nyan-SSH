@@ -3,6 +3,7 @@
 #include <QChar>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace nyan::term {
@@ -203,16 +204,35 @@ void TerminalScreen::markRowsChanged(int firstRow, int lastRow)
 {
     if (m_allRowsChanged)
         return;
+    const int lineCount = totalLines();
     firstRow = qMax(0, firstRow);
-    lastRow = qMin(lastRow, totalLines() - 1);
-    for (int row = firstRow; row <= lastRow; ++row)
-        m_changedRows.insert(row);
+    lastRow = qMin(lastRow, lineCount - 1);
+    if (firstRow > lastRow)
+        return;
+
+    ensureChangedCapacity();
+    for (int row = firstRow; row <= lastRow; ++row) {
+        const int wordIndex = row >> 6;
+        const quint64 mask = 1ull << (row & 63);
+        if ((m_changedBits[wordIndex] & mask) != 0)
+            continue;
+        m_changedBits[wordIndex] |= mask;
+        ++m_changedRowCount;
+    }
+}
+
+void TerminalScreen::ensureChangedCapacity()
+{
+    const int wordsNeeded = (totalLines() + 63) / 64;
+    if (static_cast<int>(m_changedBits.size()) < wordsNeeded)
+        m_changedBits.resize(wordsNeeded, 0);
 }
 
 void TerminalScreen::markAllRowsChanged()
 {
     m_allRowsChanged = true;
-    m_changedRows.clear();
+    m_changedBits.clear();
+    m_changedRowCount = 0;
     m_trimmedPrefix = 0;
     m_lastDirtyRow = -1;
 }
@@ -1360,17 +1380,29 @@ bool TerminalScreen::takeDirty()
 
 TerminalScreen::RowChanges TerminalScreen::takeRowChanges()
 {
+    const int lineCount = totalLines();
     RowChanges changes;
-    changes.all = m_allRowsChanged || m_changedRows.size() >= totalLines();
+    changes.all = m_allRowsChanged || m_changedRowCount >= lineCount;
     changes.trimmedPrefix = m_allRowsChanged ? 0 : m_trimmedPrefix;
     if (!changes.all) {
-        changes.rows = m_changedRows.values();
-        std::sort(changes.rows.begin(), changes.rows.end());
+        changes.rows.reserve(m_changedRowCount);
+        const int words = qMin(static_cast<int>(m_changedBits.size()), (lineCount + 63) / 64);
+        for (int wordIndex = 0; wordIndex < words; ++wordIndex) {
+            quint64 bits = m_changedBits[wordIndex];
+            while (bits != 0) {
+                const int bit = std::countr_zero(bits);
+                const int row = wordIndex * 64 + bit;
+                if (row < lineCount)
+                    changes.rows.append(row);
+                bits &= bits - 1;
+            }
+        }
     }
     m_allRowsChanged = false;
     m_trimmedPrefix = 0;
     m_lastDirtyRow = -1;
-    m_changedRows.clear();
+    std::fill(m_changedBits.begin(), m_changedBits.end(), 0);
+    m_changedRowCount = 0;
     return changes;
 }
 

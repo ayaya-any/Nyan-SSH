@@ -6,6 +6,7 @@
 #include <QVector>
 
 #include <deque>
+#include <vector>
 
 namespace nyan::term {
 
@@ -114,6 +115,7 @@ private:
     void trimScrollback();
     void markRowChanged(int absoluteRow);
     void markRowsChanged(int firstRow, int lastRow);
+    void ensureChangedCapacity();
     void markAllRowsChanged();
 
     // --- cursor / scrolling -------------------------------------------------
@@ -193,7 +195,8 @@ private:
     QString m_title;
     bool m_titleDirty = false;
     bool m_dirty = true;
-    QSet<int> m_changedRows;
+    std::vector<quint64> m_changedBits;
+    int m_changedRowCount = 0;
     bool m_allRowsChanged = true;
     int m_trimmedPrefix = 0;
     int m_lastDirtyRow = -1;

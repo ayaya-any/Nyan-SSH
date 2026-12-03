@@ -171,6 +171,28 @@ private slots:
         QCOMPARE(loaded.profiles().first().id, profile.id);
     }
 
+    void storeWritesSnapshotToExplicitPath()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("snapshot.json"));
+
+        SessionStore source;
+        SessionProfile profile;
+        profile.host = QStringLiteral("snapshot.example.com");
+        profile.username = QStringLiteral("writer");
+        source.upsert(profile);
+
+        QString error;
+        QVERIFY2(SessionStore::writeSnapshot(path, source.profiles(), &error), qPrintable(error));
+
+        SessionStore loaded(path);
+        QVERIFY2(loaded.load(&error), qPrintable(error));
+        QCOMPARE(loaded.profiles().size(), 1);
+        QCOMPARE(loaded.profiles().first().host, QStringLiteral("snapshot.example.com"));
+        QCOMPARE(loaded.profiles().first().id, profile.id);
+    }
+
     void hostKeyStoreRoundTrip()
     {
         QTemporaryDir dir;

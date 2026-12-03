@@ -1,10 +1,11 @@
-// Repeatable benchmark for sidebar profile refresh and card reuse.
+// Repeatable benchmark for the virtualized sidebar model and search filter.
 // Usage: nyan_sidebar_bench [--profiles 1000]
 
 #include "ui/Sidebar.h"
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QLineEdit>
 #include <QTextStream>
 #include <QVector>
 
@@ -55,11 +56,20 @@ void runCase(int count)
     sidebar.setProfiles(profiles);
     const double changedMs = timer.nsecsElapsed() / 1.0e6;
 
-    out() << QStringLiteral("%1 profiles: first=%2 ms, unchanged=%3 ms, changed=%4 ms\n")
+    double searchMs = -1.0;
+    if (auto *search = sidebar.findChild<QLineEdit *>(QStringLiteral("mTextFieldEdit"))) {
+        timer.restart();
+        search->setText(QStringLiteral("Profile %1").arg(count / 2));
+        searchMs = timer.nsecsElapsed() / 1.0e6;
+        search->clear();
+    }
+
+    out() << QStringLiteral("%1 profiles: first=%2 ms, unchanged=%3 ms, changed=%4 ms, search=%5 ms\n")
                  .arg(count)
                  .arg(firstMs, 0, 'f', 2)
                  .arg(unchangedMs, 0, 'f', 2)
-                 .arg(changedMs, 0, 'f', 2);
+                 .arg(changedMs, 0, 'f', 2)
+                 .arg(searchMs, 0, 'f', 3);
 }
 
 } // namespace

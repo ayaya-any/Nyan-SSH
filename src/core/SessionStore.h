@@ -14,6 +14,8 @@ public:
 
     bool load(QString *error = nullptr);
     bool save(QString *error = nullptr) const;
+    static bool writeSnapshot(const QString &path, const QVector<SessionProfile> &profiles,
+                              QString *error = nullptr);
 
     const QVector<SessionProfile> &profiles() const { return m_profiles; }
     void setProfiles(const QVector<SessionProfile> &profiles);

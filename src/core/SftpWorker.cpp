@@ -27,7 +27,7 @@
 namespace nyan {
 namespace {
 
-constexpr int kTransferBufferSize = 128 * 1024;
+constexpr int kTransferBufferSize = 256 * 1024;
 constexpr int kSocketWaitMs = 25;
 
 QDateTime fromEpoch(unsigned long seconds)

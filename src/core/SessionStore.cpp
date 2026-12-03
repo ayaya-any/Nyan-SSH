@@ -2,7 +2,9 @@
 
 #include "core/AppPaths.h"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -58,24 +60,40 @@ bool SessionStore::load(QString *error)
 
 bool SessionStore::save(QString *error) const
 {
-    if (!AppPaths::ensureDataDir(error))
+    return writeSnapshot(m_path, m_profiles, error);
+}
+
+bool SessionStore::writeSnapshot(const QString &path, const QVector<SessionProfile> &profiles,
+                                 QString *error)
+{
+    const QDir parent = QFileInfo(path).absoluteDir();
+    if (!parent.exists() && !parent.mkpath(QStringLiteral("."))) {
+        if (error)
+            *error = QStringLiteral("无法创建应用数据目录：%1").arg(parent.absolutePath());
         return false;
+    }
 
     QJsonArray sessions;
-    for (const SessionProfile &profile : m_profiles)
+    for (const SessionProfile &profile : profiles)
         sessions.append(profile.toJson());
 
     QJsonObject root;
     root.insert(QStringLiteral("version"), 1);
     root.insert(QStringLiteral("sessions"), sessions);
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
 
-    QSaveFile file(m_path);
+    QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error)
             *error = QStringLiteral("无法写入会话文件：%1").arg(file.errorString());
         return false;
     }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+    if (file.write(payload) != payload.size()) {
+        if (error)
+            *error = QStringLiteral("无法写入会话文件：%1").arg(file.errorString());
+        file.cancelWriting();
+        return false;
+    }
     if (!file.commit()) {
         if (error)
             *error = QStringLiteral("无法保存会话文件：%1").arg(file.errorString());

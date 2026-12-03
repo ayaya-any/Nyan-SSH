@@ -1,8 +1,12 @@
 #include "ui/Sidebar.h"
 
+#include <QAbstractItemModel>
 #include <QApplication>
-#include <QLayout>
-#include <QWidget>
+#include <QCoreApplication>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListView>
+#include <QSignalSpy>
 #include <QtTest>
 
 using namespace nyan;
@@ -10,7 +14,7 @@ using namespace nyan::ui;
 
 namespace {
 
-SessionProfile profile(const QString &id, const QString &name, const QDateTime &lastUsed = {})
+SessionProfile profile(const QString &id, const QString &name, qint64 lastUsed = 0)
 {
     SessionProfile value;
     value.id = id;
@@ -18,28 +22,35 @@ SessionProfile profile(const QString &id, const QString &name, const QDateTime &
     value.host = QStringLiteral("127.0.0.1");
     value.username = QStringLiteral("nyan");
     value.createdAt = QDateTime::fromSecsSinceEpoch(1000);
-    value.lastUsedAt = lastUsed;
+    if (lastUsed > 0)
+        value.lastUsedAt = QDateTime::fromSecsSinceEpoch(lastUsed);
     return value;
 }
 
-QVector<QWidget *> cardsInOrder(Sidebar *sidebar)
+QAbstractItemModel *listModel(Sidebar *sidebar)
 {
-    QVector<QWidget *> cards;
-    auto *container = sidebar->findChild<QWidget *>(QStringLiteral("sessionListContainer"));
-    if (!container || !container->layout())
-        return cards;
-    QLayout *layout = container->layout();
-    for (int index = 0; index < layout->count(); ++index) {
-        QWidget *widget = layout->itemAt(index) ? layout->itemAt(index)->widget() : nullptr;
-        if (widget && widget->property("sessionId").isValid())
-            cards.append(widget);
-    }
-    return cards;
+    auto *view = sidebar->findChild<QListView *>(QStringLiteral("sessionListView"));
+    return view ? view->model() : nullptr;
 }
 
-QSet<QWidget *> cardSet(const QVector<QWidget *> &cards)
+QStringList displayNames(QAbstractItemModel *model)
 {
-    return QSet<QWidget *>(cards.cbegin(), cards.cend());
+    QStringList names;
+    if (!model)
+        return names;
+    for (int row = 0; row < model->rowCount(); ++row)
+        names.append(model->data(model->index(row, 0), Qt::DisplayRole).toString());
+    return names;
+}
+
+QStringList ids(QAbstractItemModel *model)
+{
+    QStringList result;
+    if (!model)
+        return result;
+    for (int row = 0; row < model->rowCount(); ++row)
+        result.append(model->data(model->index(row, 0), Qt::UserRole).toString());
+    return result;
 }
 
 } // namespace
@@ -47,62 +58,139 @@ QSet<QWidget *> cardSet(const QVector<QWidget *> &cards)
 class SidebarTests : public QObject {
     Q_OBJECT
 private slots:
-    void reusesCardsForIdenticalProfiles()
+    void sortsProfilesNewestFirst()
+    {
+        Sidebar sidebar;
+        sidebar.setProfiles({
+            profile(QStringLiteral("a"), QStringLiteral("Alpha"), 1000),
+            profile(QStringLiteral("b"), QStringLiteral("Beta"), 3000),
+            profile(QStringLiteral("c"), QStringLiteral("Gamma"), 2000),
+        });
+
+        QAbstractItemModel *model = listModel(&sidebar);
+        QVERIFY(model);
+        QCOMPARE(model->rowCount(), 3);
+        QCOMPARE(displayNames(model),
+                 QStringList({QStringLiteral("Beta"), QStringLiteral("Gamma"), QStringLiteral("Alpha")}));
+    }
+
+    void unchangedProfilesDoNotResetModel()
     {
         Sidebar sidebar;
         const QVector<SessionProfile> profiles = {
-            profile(QStringLiteral("a"), QStringLiteral("Alpha")),
-            profile(QStringLiteral("b"), QStringLiteral("Beta")),
-            profile(QStringLiteral("c"), QStringLiteral("Gamma")),
+            profile(QStringLiteral("a"), QStringLiteral("Alpha"), 3000),
+            profile(QStringLiteral("b"), QStringLiteral("Beta"), 2000),
+            profile(QStringLiteral("c"), QStringLiteral("Gamma"), 1000),
         };
         sidebar.setProfiles(profiles);
-        const QVector<QWidget *> first = cardsInOrder(&sidebar);
-        QCOMPARE(first.size(), 3);
 
+        QAbstractItemModel *model = listModel(&sidebar);
+        QVERIFY(model);
+        QSignalSpy resetSpy(model, &QAbstractItemModel::modelReset);
         sidebar.setProfiles(profiles);
-        QVERIFY(first == cardsInOrder(&sidebar));
+        QCOMPARE(resetSpy.count(), 0);
     }
 
-    void recreatesOnlyChangedCard()
+    void changedProfileUpdatesModelData()
     {
         Sidebar sidebar;
         QVector<SessionProfile> profiles = {
-            profile(QStringLiteral("a"), QStringLiteral("Alpha")),
-            profile(QStringLiteral("b"), QStringLiteral("Beta")),
-            profile(QStringLiteral("c"), QStringLiteral("Gamma")),
+            profile(QStringLiteral("a"), QStringLiteral("Alpha"), 3000),
+            profile(QStringLiteral("b"), QStringLiteral("Beta"), 2000),
+            profile(QStringLiteral("c"), QStringLiteral("Gamma"), 1000),
         };
         sidebar.setProfiles(profiles);
-        const QVector<QWidget *> first = cardsInOrder(&sidebar);
-        QCOMPARE(first.size(), 3);
 
-        profiles[0].name = QStringLiteral("Alpha renamed");
+        QAbstractItemModel *model = listModel(&sidebar);
+        QVERIFY(model);
+        QSignalSpy resetSpy(model, &QAbstractItemModel::modelReset);
+
+        profiles[1].name = QStringLiteral("Beta renamed");
         sidebar.setProfiles(profiles);
-        const QVector<QWidget *> second = cardsInOrder(&sidebar);
 
-        QCOMPARE(second.size(), 3);
-        QVERIFY(second.at(0) != first.at(0));
-        QCOMPARE(second.at(1), first.at(1));
-        QCOMPARE(second.at(2), first.at(2));
+        QVERIFY(resetSpy.count() > 0);
+        QCOMPARE(model->rowCount(), 3);
+        QCOMPARE(model->data(model->index(1, 0), Qt::DisplayRole).toString(),
+                 QStringLiteral("Beta renamed"));
     }
 
-    void reordersWithoutRecreatingCards()
+    void filtersByDisplayNameHostAndUsername()
     {
         Sidebar sidebar;
         QVector<SessionProfile> profiles = {
-            profile(QStringLiteral("a"), QStringLiteral("Alpha")),
-            profile(QStringLiteral("b"), QStringLiteral("Beta")),
-            profile(QStringLiteral("c"), QStringLiteral("Gamma")),
+            profile(QStringLiteral("a"), QStringLiteral("Alpha"), 3000),
+            profile(QStringLiteral("b"), QStringLiteral("Beta"), 2000),
+            profile(QStringLiteral("c"), QStringLiteral("Gamma"), 1000),
+        };
+        profiles[1].host = QStringLiteral("beta.example.test");
+        profiles[2].username = QStringLiteral("OpsUser");
+        sidebar.setProfiles(profiles);
+
+        QAbstractItemModel *model = listModel(&sidebar);
+        auto *search = sidebar.findChild<QLineEdit *>(QStringLiteral("mTextFieldEdit"));
+        QVERIFY(model);
+        QVERIFY(search);
+
+        search->setText(QStringLiteral("beta"));
+        QCoreApplication::processEvents();
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->data(model->index(0, 0), Qt::DisplayRole).toString(),
+                 QStringLiteral("Beta"));
+
+        search->setText(QStringLiteral("opsuser"));
+        QCoreApplication::processEvents();
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->data(model->index(0, 0), Qt::UserRole).toString(),
+                 QStringLiteral("c"));
+
+        search->setText(QStringLiteral("does-not-exist"));
+        QCoreApplication::processEvents();
+        QCOMPARE(model->rowCount(), 0);
+        auto *emptyLabel = sidebar.findChild<QLabel *>(QStringLiteral("sessionEmptyLabel"));
+        QVERIFY(emptyLabel);
+        QCOMPARE(emptyLabel->text(), QStringLiteral("没有匹配的会话"));
+    }
+
+    void clickEmitsConnectRequested()
+    {
+        Sidebar sidebar;
+        sidebar.resize(300, 600);
+        sidebar.setProfiles({profile(QStringLiteral("a"), QStringLiteral("Alpha"), 1000)});
+        sidebar.show();
+        QCoreApplication::processEvents();
+
+        auto *view = sidebar.findChild<QListView *>(QStringLiteral("sessionListView"));
+        QVERIFY(view);
+        QVERIFY(view->model());
+        const QModelIndex index = view->model()->index(0, 0);
+        QVERIFY(index.isValid());
+        const QRect rect = view->visualRect(index);
+        QVERIFY(rect.isValid());
+
+        QSignalSpy spy(&sidebar, &Sidebar::connectRequested);
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.takeFirst().at(0).toString(), QStringLiteral("a"));
+    }
+
+    void reordersWhenLastUsedChanges()
+    {
+        Sidebar sidebar;
+        QVector<SessionProfile> profiles = {
+            profile(QStringLiteral("a"), QStringLiteral("Alpha"), 3000),
+            profile(QStringLiteral("b"), QStringLiteral("Beta"), 2000),
+            profile(QStringLiteral("c"), QStringLiteral("Gamma"), 1000),
         };
         sidebar.setProfiles(profiles);
-        const QVector<QWidget *> first = cardsInOrder(&sidebar);
-        QCOMPARE(first.size(), 3);
 
-        profiles[2].lastUsedAt = QDateTime::fromSecsSinceEpoch(2000);
+        QAbstractItemModel *model = listModel(&sidebar);
+        QVERIFY(model);
+        QCOMPARE(ids(model), QStringList({QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}));
+
+        profiles[2].lastUsedAt = QDateTime::fromSecsSinceEpoch(4000);
         sidebar.setProfiles(profiles);
-        const QVector<QWidget *> second = cardsInOrder(&sidebar);
 
-        QCOMPARE(cardSet(first), cardSet(second));
-        QCOMPARE(second.at(0)->property("sessionId").toString(), QStringLiteral("c"));
+        QCOMPARE(ids(model), QStringList({QStringLiteral("c"), QStringLiteral("a"), QStringLiteral("b")}));
     }
 };
 

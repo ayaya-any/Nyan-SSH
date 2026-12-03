@@ -242,3 +242,83 @@ Command: `.scriptssidebar-bench.ps1 -SkipBuild --profiles 1000`
 1. The first creation of 1,000 sidebar cards still takes about 226 ms; lazy/virtualized session cards would be the next major UI improvement.
 2. 256 KiB SFTP transfers were fastest in the latest sample, but rates remain noisy; re-evaluate the default buffer with more samples.
 3. AppData log-path measurements still require an unrestricted environment.
+
+## 2026-12-03 Sidebar Virtualization and Persistence Pass
+
+Clean Release rebuild, Qt 6.12.0, Windows 11 24H2.
+
+### Virtualized sidebar
+
+The 1,000-widget card list was replaced with a `QListView`, a custom
+`QAbstractListModel` and a painted `QStyledItemDelegate`. Search now filters
+visible model rows instead of toggling one widget per profile.
+
+Command: `.\scripts\sidebar-bench.ps1 -SkipBuild --profiles 1000`
+
+| Profiles | First build | Unchanged refresh | One profile changed | Search filter |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 4.30 ms | 2.55 ms | 3.82 ms | 0.87 ms |
+
+The previous widget-card implementation took 226.23 ms for the first build and
+6.95 ms for a one-profile change. First build is about 53x faster; changed
+profile refresh is about 1.8x faster. Unchanged refresh remains around 2.5 ms
+because it still hashes all profiles before taking the fast path.
+
+### Async session persistence
+
+`SessionStore::writeSnapshot()` is now a thread-safe snapshot writer. MainWindow
+serializes and commits the JSON on a QtConcurrent worker; a close or destructor
+flushes synchronously so pending data is never lost. The benchmark measures the
+worker-side work that no longer blocks the UI thread.
+
+Command: `.\scripts\session-store-bench.ps1 -SkipBuild`
+
+| Profiles | Median snapshot+write |
+| ---: | ---: |
+| 1,000 | 24.00 ms |
+| 5,000 | 106.16 ms |
+
+### SFTP buffer decision
+
+Five benchmark rounds of 16 MiB transfers against the local paramiko server.
+Medians:
+
+| Buffer | Upload | Download |
+| ---: | ---: | ---: |
+| 64 KiB | 71.14 MiB/s | 207.45 MiB/s |
+| 128 KiB | 75.79 MiB/s | 215.77 MiB/s |
+| 256 KiB | 126.63 MiB/s | 225.46 MiB/s |
+
+The production SFTP transfer buffer is now 256 KiB. It was consistently the
+fastest upload choice and the best download median in this sample set.
+
+### Terminal dirty-row bitmap
+
+`TerminalScreen` now tracks changed rows in a compact 64-bit bitmap instead of
+a `QSet<int>`. Three benchmark runs; table uses medians.
+
+| Metric | Median |
+| --- | ---: |
+| ANSI parser feed | 105.43 MiB/s |
+| TerminalWidget feed | 97.02 MiB/s |
+| Full-screen paint | 4.45 ms avg / 4.97 ms p95 |
+| Search cold scan | 5.42 ms |
+| Search warm, 10% matching rows | 1.06 ms |
+| Search warm, all rows | 1.64 ms |
+| Search-active paint | 4.55 ms |
+| 1 MiB streaming feed+paint | 14.70 ms / 1 paint |
+| Log write + flush/chunk | 3.39 ms / 8 MiB |
+| Log buffered write | 3.23 ms / 8 MiB |
+
+The AppData log-path cells still cannot be opened in the current sandbox; they
+remain a measurement gap rather than a regression signal.
+
+### Remaining candidates
+
+1. The 5,000-profile session snapshot still takes about 106 ms of background
+   work. An incremental or binary persistence format could shorten close-time
+   flushing for very large libraries.
+2. 50,000-entry SFTP listings still spend about 44 ms building visible-row
+   indices before the first page.
+3. AppData log-path measurements should be repeated in an unrestricted
+   environment.
