@@ -285,7 +285,7 @@ void SftpWorker::listDirectory(const QString &path)
         return;
     }
 
-    QVector<SftpEntry> entries;
+    QSharedPointer<SftpEntryList> entries = QSharedPointer<SftpEntryList>::create();
     char fileName[4096];
     char longEntry[4096];
     LIBSSH2_SFTP_ATTRIBUTES attributes{};
@@ -326,13 +326,13 @@ void SftpWorker::listDirectory(const QString &path)
             entry.uid = attributes.uid;
             entry.gid = attributes.gid;
         }
-        entries.append(entry);
+        entries->append(entry);
     }
 
     libssh2_sftp_closedir(handle);
 
 
-    emit directoryListed(path, std::move(entries));
+    emit directoryListed(path, SftpEntryListPtr(entries));
 }
 
 void SftpWorker::makeDirectory(const QString &path)

@@ -66,29 +66,38 @@ QString RemoteFileModel::iconKindForEntry(const SftpEntry &entry)
     return iconKindForName(entry.name);
 }
 
-RemoteFileModel::DisplayEntry RemoteFileModel::makeDisplayEntry(SftpEntry entry)
+void RemoteFileModel::fillDisplayCache(DisplayCache &cache, const SftpEntry &entry)
 {
-    DisplayEntry item;
-    item.iconKind = iconKindForEntry(entry);
-    item.sizeText = entry.sizeText();
-    item.modifiedText = entry.modified.isValid()
-                            ? entry.modified.toString(QStringLiteral("MM-dd HH:mm"))
-                            : QStringLiteral("—");
+    if (cache.initialized)
+        return;
+    cache.iconKind = iconKindForEntry(entry);
+    cache.sizeText = entry.sizeText();
+    cache.modifiedText = entry.modified.isValid()
+                             ? entry.modified.toString(QStringLiteral("MM-dd HH:mm"))
+                             : QStringLiteral("—");
     const QString permission = entry.permissionText();
-    item.permissionText = permission.isEmpty() ? QStringLiteral("—") : permission;
-    item.entry = std::move(entry);
-    return item;
+    cache.permissionText = permission.isEmpty() ? QStringLiteral("—") : permission;
+    cache.initialized = true;
 }
 
 void RemoteFileModel::setEntries(QVector<SftpEntry> entries)
 {
-    QVector<DisplayEntry> items;
-    items.reserve(entries.size());
-    for (SftpEntry &entry : entries)
-        items.append(makeDisplayEntry(std::move(entry)));
-    m_items = std::move(items);
+    QSharedPointer<SftpEntryList> owned =
+        QSharedPointer<SftpEntryList>::create(std::move(entries));
+    setEntries(SftpEntryListPtr(owned));
+}
+
+void RemoteFileModel::setEntries(SftpEntryListPtr entries)
+{
+    m_entries = std::move(entries);
+    m_displayCache.clear();
     m_iconCache.clear();
     rebuild();
+}
+
+int RemoteFileModel::entryCount() const
+{
+    return m_entries ? m_entries->size() : 0;
 }
 
 void RemoteFileModel::setShowHidden(bool show)
@@ -101,15 +110,17 @@ void RemoteFileModel::setShowHidden(bool show)
 
 SftpEntry RemoteFileModel::entryAt(int row) const
 {
-    if (row < 0 || row >= m_visibleRows.size())
+    if (!m_entries || row < 0 || row >= m_visibleRows.size())
         return {};
-    return m_items.at(m_visibleRows.at(row)).entry;
+    return m_entries->at(m_visibleRows.at(row));
 }
 
 bool RemoteFileModel::containsName(const QString &name) const
 {
-    return std::any_of(m_items.cbegin(), m_items.cend(),
-                       [&name](const DisplayEntry &item) { return item.entry.name == name; });
+    if (!m_entries)
+        return false;
+    return std::any_of(m_entries->cbegin(), m_entries->cend(),
+                       [&name](const SftpEntry &entry) { return entry.name == name; });
 }
 
 int RemoteFileModel::rowCount(const QModelIndex &parent) const
@@ -124,35 +135,43 @@ int RemoteFileModel::columnCount(const QModelIndex &parent) const
 
 QVariant RemoteFileModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.row() < 0 || index.row() >= m_visibleRows.size())
+    if (!m_entries || !index.isValid() || index.row() < 0
+        || index.row() >= m_visibleRows.size()) {
         return {};
-    const DisplayEntry &item = m_items.at(m_visibleRows.at(index.row()));
+    }
+    const int sourceRow = m_visibleRows.at(index.row());
+    const SftpEntry &entry = m_entries->at(sourceRow);
+    DisplayCache &cache = m_displayCache[sourceRow];
     const Palette &palette = Theme::instance().palette();
 
     switch (role) {
     case Qt::DisplayRole:
         switch (index.column()) {
         case NameColumn:
-            return item.entry.name;
+            return entry.name;
         case SizeColumn:
-            return item.sizeText;
+            fillDisplayCache(cache, entry);
+            return cache.sizeText;
         case ModifiedColumn:
-            return item.modifiedText;
+            fillDisplayCache(cache, entry);
+            return cache.modifiedText;
         case PermissionColumn:
-            return item.permissionText;
+            fillDisplayCache(cache, entry);
+            return cache.permissionText;
         default:
             return {};
         }
     case Qt::DecorationRole:
         if (index.column() == NameColumn) {
-            const QColor color = item.entry.isDirectory
+            fillDisplayCache(cache, entry);
+            const QColor color = entry.isDirectory
                                      ? palette.accent
-                                     : (item.entry.isSymlink ? palette.success : palette.textMuted);
-            const QString key = item.iconKind + QLatin1Char('|') + color.name(QColor::HexArgb);
+                                     : (entry.isSymlink ? palette.success : palette.textMuted);
+            const QString key = cache.iconKind + QLatin1Char('|') + color.name(QColor::HexArgb);
             const auto existing = m_iconCache.constFind(key);
             if (existing != m_iconCache.cend())
                 return existing.value();
-            const QIcon icon = Icons::icon(item.iconKind, color, 18);
+            const QIcon icon = Icons::icon(cache.iconKind, color, 18);
             m_iconCache.insert(key, icon);
             return icon;
         }
@@ -166,11 +185,12 @@ QVariant RemoteFileModel::data(const QModelIndex &index, int role) const
             return static_cast<int>(Qt::AlignRight | Qt::AlignVCenter);
         return static_cast<int>(Qt::AlignLeft | Qt::AlignVCenter);
     case Qt::ToolTipRole:
+        fillDisplayCache(cache, entry);
         return QStringLiteral("%1\n%2%3\n修改：%4")
-            .arg(item.entry.path, item.sizeText,
-                 item.entry.isDirectory ? QStringLiteral(" · 文件夹") : QString(),
-                 item.entry.modified.isValid()
-                     ? item.entry.modified.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
+            .arg(entry.path, cache.sizeText,
+                 entry.isDirectory ? QStringLiteral(" · 文件夹") : QString(),
+                 entry.modified.isValid()
+                     ? entry.modified.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
                      : QStringLiteral("未知"));
     default:
         return {};
@@ -206,39 +226,41 @@ void RemoteFileModel::rebuild()
 {
     beginResetModel();
     m_visibleRows.clear();
-    m_visibleRows.reserve(m_items.size());
-    for (int index = 0; index < m_items.size(); ++index) {
-        const SftpEntry &entry = m_items.at(index).entry;
+    if (!m_entries) {
+        endResetModel();
+        return;
+    }
+    m_visibleRows.reserve(m_entries->size());
+    for (int index = 0; index < m_entries->size(); ++index) {
+        const SftpEntry &entry = m_entries->at(index);
         if (!m_showHidden && entry.name.startsWith(QLatin1Char('.')))
             continue;
         m_visibleRows.append(index);
     }
 
     std::sort(m_visibleRows.begin(), m_visibleRows.end(), [this](int left, int right) {
-        const DisplayEntry &a = m_items.at(left);
-        const DisplayEntry &b = m_items.at(right);
-        if (a.entry.isDirectory != b.entry.isDirectory)
-            return a.entry.isDirectory;
+        const SftpEntry &a = m_entries->at(left);
+        const SftpEntry &b = m_entries->at(right);
+        if (a.isDirectory != b.isDirectory)
+            return a.isDirectory;
         int comparison = 0;
         switch (m_sortColumn) {
         case SizeColumn:
-            comparison = a.entry.size < b.entry.size ? -1 : (a.entry.size > b.entry.size ? 1 : 0);
+            comparison = a.size < b.size ? -1 : (a.size > b.size ? 1 : 0);
             break;
         case ModifiedColumn:
-            comparison = a.entry.modified < b.entry.modified
-                             ? -1
-                             : (a.entry.modified > b.entry.modified ? 1 : 0);
+            comparison = a.modified < b.modified ? -1 : (a.modified > b.modified ? 1 : 0);
             break;
         case PermissionColumn:
-            comparison = QString::compare(a.permissionText, b.permissionText);
+            comparison = QString::compare(a.permissionText(), b.permissionText());
             break;
         case NameColumn:
         default:
-            comparison = QString::compare(a.entry.name, b.entry.name, Qt::CaseInsensitive);
+            comparison = QString::compare(a.name, b.name, Qt::CaseInsensitive);
             break;
         }
         if (comparison == 0)
-            comparison = QString::compare(a.entry.name, b.entry.name, Qt::CaseInsensitive);
+            comparison = QString::compare(a.name, b.name, Qt::CaseInsensitive);
         return m_sortOrder == Qt::AscendingOrder ? comparison < 0 : comparison > 0;
     });
     endResetModel();

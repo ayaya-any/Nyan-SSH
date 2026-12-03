@@ -147,3 +147,48 @@ Command: `.\scripts\file-model-bench.ps1 -SkipBuild --entries 10000`
 1. Cold search is still bounded by building text for the full 5,000-line scrollback (about 37 ms). A background/incremental prewarm could move this off the interaction path.
 2. A 50,000-entry directory still spends about 125 ms building cached display metadata. Streaming rows or a worker-side prepared model could reduce first-paint latency further.
 3. AppData log-path measurements should be repeated in an unrestricted environment.
+
+## 2026-12-03 Final Optimization Pass
+
+Release build: Qt 6.12.0, Windows 11 24H2. Terminal figures are the median of three runs after a clean Release rebuild.
+
+| Metric | Final |
+| --- | ---: |
+| ANSI parser feed | 95.95 MiB/s |
+| TerminalWidget feed | 74.33 MiB/s |
+| Full-screen paint | 5.16 ms avg / 7.22 ms p95 |
+| Search cold scan | 6.85 ms |
+| Search warm, 10% matching rows | 1.19 ms |
+| Search warm, all rows | 1.62 ms |
+| Search-active paint | 4.95 ms |
+| 1 MiB streaming feed+paint | 22.20 ms / 2 paints |
+| Log buffered write (workspace temp) | 3.42 ms / 8 MiB |
+| SFTP 64 KiB upload/download | 76.50 / 165.80 MiB/s |
+| SFTP 128 KiB upload/download | 68.58 / 199.84 MiB/s |
+| SFTP 256 KiB upload/download | 117.64 / 205.89 MiB/s |
+
+### Final-pass optimizations
+
+1. `SocketWakeup` now reports validity and falls back to a bounded sleep if the loopback socket cannot be created, preventing an SSH worker busy-spin.
+2. Terminal dirty-row marking skips repeated insertions while the cursor stays on the same row.
+3. `TerminalScreen::lineText()` uses a direct `QChar` fast path for BMP codepoints, reducing cold search cache construction from about 37 ms to about 6–7 ms.
+4. `RemoteFileModel` keeps the shared read-only listing and computes display metadata lazily per queried row. The 50k-entry load dropped from about 125 ms to about 44 ms.
+5. SFTP directory listings use `QSharedPointer<const QVector<SftpEntry>>`, avoiding a full queued-connection vector copy; the model consumes the same payload.
+6. Command-completion history is capped at 1,000 entries, evicting the least-recently used command.
+7. `SessionStore` maintains an `id -> index` hash and writes compact JSON instead of indented JSON.
+
+### Latest file-model benchmark
+
+Command: `.\scripts\file-model-bench.ps1 -SkipBuild --entries 10000`
+
+| Entries | Load | Sort | Show hidden | 2,000 data calls |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 7.56 ms | 0.61 ms | 0.57 ms | 5.41 ms |
+| 50,000 | 43.66 ms | 3.90 ms | 2.81 ms | 3.42 ms |
+
+### Remaining candidates
+
+1. The first 50,000-entry listing still takes about 44 ms to build visible-row indices and sort; streaming the first page could reduce time-to-first-row further.
+2. Terminal feed remains sensitive to system load and dirty-row bookkeeping; a compact dirty bitmap could be evaluated next.
+3. SFTP upload rates are noisy between runs; buffer sizing should be re-evaluated with larger sample counts.
+4. AppData log-path measurements should be repeated in an unrestricted environment.

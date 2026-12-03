@@ -196,6 +196,7 @@ private:
     QSet<int> m_changedRows;
     bool m_allRowsChanged = true;
     int m_trimmedPrefix = 0;
+    int m_lastDirtyRow = -1;
     bool m_bell = false;
     QByteArray m_response;
 };

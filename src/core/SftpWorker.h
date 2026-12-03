@@ -39,7 +39,7 @@ signals:
     void opened(const QString &homePath, const QString &hostKeyType);
     void openFailed(const QString &message);
     void closed();
-    void directoryListed(const QString &path, QVector<nyan::SftpEntry> entries);
+    void directoryListed(const QString &path, nyan::SftpEntryListPtr entries);
     void directoryListFailed(const QString &path, const QString &message);
     void operationFinished(const QString &operation, const QString &path, bool ok, const QString &message);
     void transferProgress(int id, qint64 done, qint64 total);

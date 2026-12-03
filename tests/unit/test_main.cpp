@@ -310,6 +310,31 @@ private slots:
         QCOMPARE(screen.lineText(3), QStringLiteral("four"));
         QCOMPARE(screen.lineText(4), QStringLiteral("five"));
     }
+    void storeIndexTracksUpdatesAndRemoval()
+    {
+        SessionStore store;
+        SessionProfile first;
+        first.id = QStringLiteral("first");
+        first.host = QStringLiteral("a.example.com");
+        SessionProfile second;
+        second.id = QStringLiteral("second");
+        second.host = QStringLiteral("b.example.com");
+        store.upsert(first);
+        store.upsert(second);
+        QCOMPARE(store.indexOf(QStringLiteral("second")), 1);
+        QVERIFY(store.find(QStringLiteral("first")) != nullptr);
+
+        QVERIFY(store.remove(QStringLiteral("first")));
+        QCOMPARE(store.profiles().size(), 1);
+        QCOMPARE(store.indexOf(QStringLiteral("second")), 0);
+        QVERIFY(store.find(QStringLiteral("first")) == nullptr);
+
+        second.host = QStringLiteral("changed.example.com");
+        store.upsert(second);
+        QCOMPARE(store.find(QStringLiteral("second"))->host, QStringLiteral("changed.example.com"));
+    }
+
+
     void recentProfilesUseNewestFirst()
     {
         SessionStore store;
@@ -359,6 +384,7 @@ private slots:
     void socketWakeupDelivers()
     {
         SocketWakeup wakeup;
+        QVERIFY(wakeup.isValid());
         QVERIFY(wakeup.readDescriptor() >= 0);
         wakeup.wake();
         QCOMPARE(wakeup.wait(-1, 1000), SocketWakeup::WaitResult::Wake);

@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QMetaType>
+#include <QSharedPointer>
 #include <QString>
 #include <QVector>
 
@@ -28,7 +29,11 @@ QString joinRemotePath(const QString &base, const QString &name);
 QString parentRemotePath(const QString &path);
 QString normalizeRemotePath(const QString &path);
 
+using SftpEntryList = QVector<SftpEntry>;
+using SftpEntryListPtr = QSharedPointer<const SftpEntryList>;
+
 } // namespace nyan
 
 Q_DECLARE_METATYPE(nyan::SftpEntry)
 Q_DECLARE_METATYPE(QVector<nyan::SftpEntry>)
+Q_DECLARE_METATYPE(nyan::SftpEntryListPtr)

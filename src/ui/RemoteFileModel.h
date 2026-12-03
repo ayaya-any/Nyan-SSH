@@ -22,8 +22,9 @@ public:
     explicit RemoteFileModel(QObject *parent = nullptr);
 
     void setEntries(QVector<SftpEntry> entries);
+    void setEntries(SftpEntryListPtr entries);
     void setShowHidden(bool show);
-    int entryCount() const { return m_items.size(); }
+    int entryCount() const;
     SftpEntry entryAt(int row) const;
     bool containsName(const QString &name) const;
     static QString iconKindForName(const QString &name);
@@ -36,19 +37,20 @@ public:
     void sort(int column, Qt::SortOrder order = Qt::AscendingOrder) override;
 
 private:
-    struct DisplayEntry {
-        SftpEntry entry;
+    struct DisplayCache {
+        bool initialized = false;
         QString iconKind;
         QString sizeText;
         QString modifiedText;
         QString permissionText;
     };
 
-    static DisplayEntry makeDisplayEntry(SftpEntry entry);
+    static void fillDisplayCache(DisplayCache &cache, const SftpEntry &entry);
     void rebuild();
 
-    QVector<DisplayEntry> m_items;
+    SftpEntryListPtr m_entries;
     QVector<int> m_visibleRows;
+    mutable QHash<int, DisplayCache> m_displayCache;
     mutable QHash<QString, QIcon> m_iconCache;
     bool m_showHidden = false;
     int m_sortColumn = NameColumn;

@@ -99,6 +99,7 @@ FilePanel::FilePanel(QWidget *parent)
     static const bool registered = [] {
         qRegisterMetaType<nyan::SftpEntry>("nyan::SftpEntry");
         qRegisterMetaType<QVector<nyan::SftpEntry>>("QVector<nyan::SftpEntry>");
+        qRegisterMetaType<nyan::SftpEntryListPtr>("nyan::SftpEntryListPtr");
         return true;
     }();
     Q_UNUSED(registered);
@@ -463,7 +464,7 @@ void FilePanel::openSession(const SshConfig &config, const QString &expectedFing
     m_initialPath = initialPath;
     m_ready = false;
     if (m_model)
-        m_model->setEntries({});
+        m_model->setEntries(SftpEntryListPtr());
     destroyWorker();
     showLoading(QStringLiteral("正在建立 SFTP 会话…"));
     createWorker();
@@ -619,12 +620,12 @@ void FilePanel::handleOpenFailed(const QString &message)
         return;
     m_ready = false;
     if (m_model)
-        m_model->setEntries({});
+        m_model->setEntries(SftpEntryListPtr());
     showError(message);
     emit notify(message);
 }
 
-void FilePanel::handleListing(const QString &path, QVector<SftpEntry> entries)
+void FilePanel::handleListing(const QString &path, SftpEntryListPtr entries)
 {
     if (path != m_requestedPath)
         return;

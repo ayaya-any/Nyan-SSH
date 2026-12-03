@@ -28,6 +28,7 @@ int main(int argc, char **argv)
 
     qRegisterMetaType<nyan::SftpEntry>("nyan::SftpEntry");
     qRegisterMetaType<QVector<nyan::SftpEntry>>("QVector<nyan::SftpEntry>");
+    qRegisterMetaType<nyan::SftpEntryListPtr>("nyan::SftpEntryListPtr");
 
     QTemporaryDir temp;
     if (!temp.isValid())
@@ -79,9 +80,9 @@ int main(int argc, char **argv)
                          fail(QStringLiteral("list %1 failed: %2").arg(path, message));
                      });
     QObject::connect(worker, &SftpWorker::directoryListed, &app,
-                     [&](const QString &path, const QVector<SftpEntry> &entries) {
+                     [&](const QString &path, SftpEntryListPtr entries) {
                          QStringList names;
-                         for (const SftpEntry &entry : entries)
+                         for (const SftpEntry &entry : *entries)
                              names.append(entry.name);
                          if (stage == QStringLiteral("root-list")) {
                              if (!names.contains(QStringLiteral("README.md"))) {

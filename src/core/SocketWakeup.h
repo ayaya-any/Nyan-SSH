@@ -22,6 +22,7 @@ public:
     SocketWakeup &operator=(const SocketWakeup &) = delete;
 
     qintptr readDescriptor() const { return m_socket; }
+    bool isValid() const { return m_socket >= 0; }
     void wake();
     void drain();
     WaitResult wait(qintptr socketDescriptor, int timeoutMs, bool waitWritable = false);

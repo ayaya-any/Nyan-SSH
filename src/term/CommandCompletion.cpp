@@ -8,6 +8,8 @@
 namespace nyan::term {
 namespace {
 
+constexpr int kMaxHistoryEntries = 1000;
+
 bool isSubsequence(const QString &needle, const QString &haystack)
 {
     if (needle.isEmpty())
@@ -69,6 +71,15 @@ void CommandCompletionModel::recordCommand(const QString &commandLine)
     const QString key = command.toCaseFolded();
     auto it = m_history.find(key);
     if (it == m_history.end()) {
+        if (m_history.size() >= kMaxHistoryEntries) {
+            auto oldest = std::min_element(
+                m_history.begin(), m_history.end(),
+                [](const auto &a, const auto &b) {
+                    return a.lastUsedOrder < b.lastUsedOrder;
+                });
+            if (oldest != m_history.end())
+                m_history.erase(oldest);
+        }
         HistoryEntry entry;
         entry.command = command;
         entry.usageCount = 1;
@@ -87,6 +98,7 @@ QVector<CommandSuggestion> CommandCompletionModel::suggest(const QString &prefix
 
     const QString needle = prefix.trimmed();
     QHash<QString, Candidate> candidates;
+    candidates.reserve(m_builtInCommands.size() + m_history.size());
     const auto insertBuiltIn = [&candidates](const QString &command) {
         const QString key = command.toCaseFolded();
         if (candidates.contains(key))

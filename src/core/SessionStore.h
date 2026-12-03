@@ -2,6 +2,7 @@
 
 #include "core/SessionProfile.h"
 
+#include <QHash>
 #include <QString>
 #include <QVector>
 
@@ -15,8 +16,7 @@ public:
     bool save(QString *error = nullptr) const;
 
     const QVector<SessionProfile> &profiles() const { return m_profiles; }
-    QVector<SessionProfile> &profiles() { return m_profiles; }
-    void setProfiles(const QVector<SessionProfile> &profiles) { m_profiles = profiles; }
+    void setProfiles(const QVector<SessionProfile> &profiles);
 
     SessionProfile *find(const QString &id);
     const SessionProfile *find(const QString &id) const;
@@ -31,8 +31,11 @@ public:
     QString path() const { return m_path; }
 
 private:
+    void rebuildIndex();
+
     QString m_path;
     QVector<SessionProfile> m_profiles;
+    QHash<QString, int> m_indices;
 };
 
 } // namespace nyan

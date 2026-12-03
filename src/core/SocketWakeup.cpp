@@ -1,6 +1,7 @@
 #include "core/SocketWakeup.h"
 
 #include <cstring>
+#include <QThread>
 
 #ifdef Q_OS_WIN
 #  ifndef WIN32_LEAN_AND_MEAN
@@ -146,8 +147,10 @@ void SocketWakeup::drain()
 SocketWakeup::WaitResult SocketWakeup::wait(qintptr socketDescriptor, int timeoutMs,
                                            bool waitWritable)
 {
-    if (m_socket < 0)
+    if (m_socket < 0) {
+        QThread::msleep(qBound(1, timeoutMs, 8));
         return WaitResult::Timeout;
+    }
 
     fd_set readSet;
     fd_set writeSet;

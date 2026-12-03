@@ -69,6 +69,14 @@ private slots:
         const QVector<CommandSuggestion> suggestions = model.suggest(QStringLiteral("cmd"), 5);
         QCOMPARE(suggestions.size(), 5);
     }
+    void boundsHistorySize()
+    {
+        CommandCompletionModel model;
+        for (int index = 0; index < 1200; ++index)
+            model.recordCommand(QStringLiteral("cmd%1").arg(index));
+        QCOMPARE(model.historySize(), 1000);
+    }
+
 };
 
 QTEST_MAIN(CommandCompletionTests)

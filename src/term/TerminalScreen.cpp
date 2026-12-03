@@ -193,6 +193,9 @@ int TerminalScreen::activeTop() const
 
 void TerminalScreen::markRowChanged(int absoluteRow)
 {
+    if (absoluteRow == m_lastDirtyRow)
+        return;
+    m_lastDirtyRow = absoluteRow;
     markRowsChanged(absoluteRow, absoluteRow);
 }
 
@@ -211,6 +214,7 @@ void TerminalScreen::markAllRowsChanged()
     m_allRowsChanged = true;
     m_changedRows.clear();
     m_trimmedPrefix = 0;
+    m_lastDirtyRow = -1;
 }
 
 TerminalScreen::Line &TerminalScreen::lineRef(int absoluteRow)
@@ -258,7 +262,10 @@ void TerminalScreen::trimScrollback()
         ++removed;
     }
     if (removed > 0 && !m_allRowsChanged)
+    if (removed > 0 && !m_allRowsChanged) {
         m_trimmedPrefix += removed;
+        m_lastDirtyRow = -1;
+    }
 }
 
 Cell TerminalScreen::blankCell(quint32 background) const
@@ -1362,6 +1369,7 @@ TerminalScreen::RowChanges TerminalScreen::takeRowChanges()
     }
     m_allRowsChanged = false;
     m_trimmedPrefix = 0;
+    m_lastDirtyRow = -1;
     m_changedRows.clear();
     return changes;
 }
@@ -1395,7 +1403,10 @@ QString TerminalScreen::lineText(int absoluteRow) const
             continue;
         if (cell.ch == 0)
             continue;
-        text.append(stringForCodepoint(cell.ch));
+        if (cell.ch <= 0xFFFF)
+            text.append(QChar(static_cast<ushort>(cell.ch)));
+        else
+            text.append(stringForCodepoint(cell.ch));
     }
     while (text.endsWith(QLatin1Char(' ')))
         text.chop(1);
