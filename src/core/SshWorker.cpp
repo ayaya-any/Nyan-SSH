@@ -70,6 +70,7 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
     QString disconnectReason = QStringLiteral("连接已关闭");
 
     while (!m_stop.load(std::memory_order_relaxed)) {
+        bool didWork = false;
         LIBSSH2_CHANNEL *channel = m_connection.channel();
         if (!channel) {
             disconnectReason = QStringLiteral("SSH 通道已关闭");
@@ -83,6 +84,7 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
             const ssize_t written = libssh2_channel_write_ex(channel, 0, pending.constData(),
                                                              static_cast<size_t>(pending.size()));
             if (written > 0) {
+                didWork = true;
                 pending.remove(0, static_cast<int>(written));
             } else if (written < 0 && written != LIBSSH2_ERROR_EAGAIN) {
                 disconnectReason = SshConnection::lastErrorText(m_connection.session(),
@@ -101,8 +103,10 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
             if (received.size() >= 512 * 1024)
                 break;
         }
-        if (!received.isEmpty())
+        if (!received.isEmpty()) {
+            didWork = true;
             emit dataReceived(received);
+        }
 
         if (read < 0 && read != LIBSSH2_ERROR_EAGAIN) {
             disconnectReason = SshConnection::lastErrorText(m_connection.session(),
@@ -119,6 +123,7 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
         const int cols = m_pendingCols.exchange(0);
         const int rows = m_pendingRows.exchange(0);
         if (cols > 0 && rows > 0 && m_connection.channel()) {
+            didWork = true;
             libssh2_channel_request_pty_size_ex(m_connection.channel(), cols, rows, 0, 0);
         }
 
@@ -136,8 +141,13 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
             keepAliveTimer.restart();
         }
 
-        QThread::msleep(8);
-    }
+        if (didWork) {
+            QThread::yieldCurrentThread();
+        } else if (!m_stop.load(std::memory_order_relaxed)) {
+            QMutexLocker locker(&m_wakeMutex);
+            if (!m_stop.load(std::memory_order_relaxed))
+                m_wakeCondition.wait(&m_wakeMutex, 8);
+        }    }
 
     if (pending.isEmpty())
         pending = takePendingWrite();
@@ -232,8 +242,11 @@ void SshWorker::enqueueWrite(const QByteArray &data)
 {
     if (data.isEmpty())
         return;
-    QMutexLocker locker(&m_writeMutex);
-    m_pendingWrite.append(data);
+    {
+        QMutexLocker locker(&m_writeMutex);
+        m_pendingWrite.append(data);
+    }
+    wakeWorker();
 }
 
 void SshWorker::requestResize(int cols, int rows)
@@ -242,6 +255,7 @@ void SshWorker::requestResize(int cols, int rows)
         m_pendingCols.store(cols);
     if (rows > 0)
         m_pendingRows.store(rows);
+    wakeWorker();
 }
 
 void SshWorker::respondHostKey(bool accept)
@@ -267,6 +281,13 @@ void SshWorker::requestStop()
         QMutexLocker locker(&m_promptMutex);
         m_promptCondition.wakeAll();
     }
+    wakeWorker();
+}
+
+void SshWorker::wakeWorker()
+{
+    QMutexLocker locker(&m_wakeMutex);
+    m_wakeCondition.wakeAll();
 }
 
 void SshWorker::setState(SshState state, const QString &detail)

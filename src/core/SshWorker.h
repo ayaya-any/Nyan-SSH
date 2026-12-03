@@ -50,11 +50,14 @@ private:
     bool askKeyboardInteractive(const QString &name, const QString &instruction,
                                 const QStringList &prompts, const QByteArray &echoMasks,
                                 const QStringList &prefills, QStringList *answers, QString *error);
+    void wakeWorker();
     QByteArray takePendingWrite();
     void setState(SshState state, const QString &detail);
 
     SshConnection m_connection;
     std::atomic<bool> m_stop{false};
+    QMutex m_wakeMutex;
+    QWaitCondition m_wakeCondition;
     QMutex m_writeMutex;
     QByteArray m_pendingWrite;
     std::atomic<int> m_pendingCols{0};

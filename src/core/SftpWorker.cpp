@@ -15,6 +15,9 @@
 namespace nyan {
 namespace {
 
+constexpr int kTransferBufferSize = 128 * 1024;
+constexpr int kTransferEagainSleepMs = 1;
+
 QDateTime fromEpoch(unsigned long seconds)
 {
     if (seconds == 0)
@@ -475,7 +478,7 @@ void SftpWorker::downloadFile(int id, const QString &remotePath, const QString &
         return;
     }
 
-    QByteArray buffer(65536, Qt::Uninitialized);
+    QByteArray buffer(kTransferBufferSize, Qt::Uninitialized);
     qint64 done = 0;
     bool ok = true;
     bool cancelled = false;
@@ -513,7 +516,7 @@ void SftpWorker::downloadFile(int id, const QString &remotePath, const QString &
                 failure = QStringLiteral("下载超时");
                 break;
             }
-            QThread::msleep(5);
+            QThread::msleep(kTransferEagainSleepMs);
             continue;
         }
         ok = false;
@@ -577,7 +580,7 @@ void SftpWorker::uploadFile(int id, const QString &localPath, const QString &rem
             cancelled = true;
             break;
         }
-        const QByteArray chunk = localFile.read(65536);
+        const QByteArray chunk = localFile.read(kTransferBufferSize);
         if (chunk.isEmpty() && localFile.error() != QFileDevice::NoError) {
             ok = false;
             failure = QStringLiteral("读取本地文件失败：%1").arg(localFile.errorString());
@@ -607,7 +610,7 @@ void SftpWorker::uploadFile(int id, const QString &localPath, const QString &rem
                     failure = QStringLiteral("上传超时");
                     break;
                 }
-                QThread::msleep(5);
+                QThread::msleep(kTransferEagainSleepMs);
                 continue;
             }
             ok = false;

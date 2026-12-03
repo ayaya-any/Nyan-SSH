@@ -240,10 +240,20 @@ if(NYAN_BUILD_TESTS)
     set_target_properties(nyan_ssh_worker_test PROPERTIES WIN32_EXECUTABLE OFF)
     nyan_copy_openssl_runtime(nyan_ssh_worker_test)
 
+    qt_add_executable(nyan_terminal_render_test tests/terminal_render_test.cpp)
+    target_link_libraries(nyan_terminal_render_test PRIVATE nyan_ui Qt6::Test)
+    set_target_properties(nyan_terminal_render_test PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_terminal_render_test)
+
     qt_add_executable(nyan_session_log_test tests/session_log_test.cpp)
     target_link_libraries(nyan_session_log_test PRIVATE nyan_core Qt6::Test)
     set_target_properties(nyan_session_log_test PROPERTIES WIN32_EXECUTABLE OFF)
     nyan_copy_openssl_runtime(nyan_session_log_test)
+
+    qt_add_executable(nyan_sftp_bench tests/bench/sftp_benchmark.cpp)
+    target_link_libraries(nyan_sftp_bench PRIVATE nyan_core)
+    set_target_properties(nyan_sftp_bench PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_sftp_bench)
 
     qt_add_executable(nyan_terminal_bench tests/bench/terminal_benchmark.cpp)
     target_link_libraries(nyan_terminal_bench PRIVATE nyan_ui)

@@ -43,37 +43,59 @@ All numbers are medians of 3 runs with the same workload.
 Note: search cold scan includes building the cached text for all 5000 scrollback lines.
 Warm queries are the interactive typing case and benefit from that cache.
 
+## Additional Final-Pass Measurements
+
+| Metric | Final |
+| --- | ---: |
+| Search cold scan | 49.47 ms |
+| Search warm, 10% matching rows | 1.14 ms |
+| Search warm, all rows | 2.09 ms |
+| Full-screen paint in mixed benchmark | 5.5-6.5 ms |
+| 1 MiB streaming feed+paint | 25.77 ms, 2 paints |
+| Log flush/chunk, AppData | 3.93 ms / 8 MiB |
+| Log buffered, AppData | 3.56 ms / 8 MiB |
+
+Paint latency varies with system load. An earlier isolated run measured 4.26 ms;
+the final mixed benchmark includes additional AppData log measurements.
+
+### SFTP buffer benchmark (16 MiB, medians)
+
+| Buffer | Upload | Download |
+| --- | ---: | ---: |
+| 64 KiB | 49.1 MiB/s | 123.9 MiB/s |
+| 128 KiB | 50.4 MiB/s | 135.4 MiB/s |
+| 256 KiB | 58.2 MiB/s | 122.9 MiB/s |
+
+The production transfer path uses 128 KiB as a balanced choice: near-best upload
+throughput with the best measured download throughput. SFTP `EAGAIN` sleeps were
+reduced from 5 ms to 1 ms.
+
 ## Completed Optimizations
 
 1. **Match-only search mapping**: build character-to-cell maps only for rows that
    contain the query and iterate cell vectors directly.
-2. **Unicode-safe cache**: cache per-row line text and invalidate it on feed, resize,
-   reset, scrollback trim and scrollback clear. Chinese wide characters and emoji
-   surrogate pairs remain covered by tests.
-3. **60 FPS render coalescing**: terminal feed schedules a single repaint at a
-   16 ms cadence instead of repainting for every SSH data chunk. Non-streaming UI
-   actions still repaint immediately.
-4. **Worker read batching**: multiple channel reads are combined into one signal per
-   read loop, capped at 512 KiB per batch.
-5. **Paint hot path**: cache the 256-color ANSI palette, skip default backgrounds,
-   and batch same-style/same-color single-width glyph runs into one `drawText` call.
-6. **Buffered session logs**: use a dedicated writer with a 64 KiB block buffer,
-   a 1-second flush timer, and final flush-on-close instead of write+flush per chunk.
+2. **Unicode-safe text cache**: cache per-row line text and invalidate it on feed,
+   resize, reset, scrollback trim and scrollback clear.
+3. **60 FPS render coalescing**: terminal feed schedules one repaint at a 16 ms
+   cadence; worker reads are batched up to 512 KiB per signal.
+4. **Paint hot path**: cache the 256-color ANSI palette, skip default backgrounds,
+   and batch same-style/same-color single-width glyph runs.
+5. **Buffered session logs**: 64 KiB block buffer, 1-second flush timer and
+   flush-on-close.
+6. **Cursor blink partial repaint**: blink repaint is limited to the cursor row
+   rectangle instead of the whole terminal.
+7. **Search mapping cache**: matching rows retain character-to-cell maps between
+   queries; new output invalidates both text and mapping caches.
+8. **Search backpressure**: output restarts a 200 ms debounce so a busy stream does
+   not trigger a full 5000-line scan every 120 ms.
+9. **Adaptive SSH worker wait**: input, resize and stop wake the worker immediately;
+   idle loops wait on a condition for up to 8 ms instead of always sleeping.
+10. **SFTP transfer tuning**: 128 KiB transfer blocks and 1 ms EAGAIN polling.
+11. **Real AppData log benchmark**: buffered writes remain slightly faster than
+    per-chunk flush on the actual application-data path.
 
-## Interpretation
+## Remaining Candidates
 
-- The streaming case is now bounded by parsing and event-loop cadence rather than
-  full-screen paint per network chunk.
-- Search feels interactive after the first warm-up scan. A cold search over 5000
-  lines still takes about 40 ms, which is acceptable but can be further reduced by
-  caching the cell mapping as well.
-- Full-screen paint now has substantial headroom for additional UI work.
-- Session logs now write in 64 KiB blocks and flush once per second/on close,
-  reducing write/flush syscalls. Synthetic temp-file throughput is cache-bound;
-  real-disk I/O should be measured separately if needed.
-
-## Next Optimization Order
-
-1. Cache per-row character-to-cell mappings to reduce cold search scans.
-2. Implement dirty-row or dirty-region repaint for small terminal updates.
-3. Profile SFTP large-file transfers and large-directory listing.
+1. Dirty-row repaint for terminal output updates, further reducing paint cost.
+2. Background/incremental cold-search indexing.
+3. Large-directory SFTP listing and UI model refresh profiling.

@@ -226,6 +226,7 @@ python -m pip install paramiko
 | `nyan_command_completion_test` | 命令前缀/模糊匹配、历史排序与去重、首词提取、结果上限 |
 | `nyan_terminal_completion_test` | Tab 弹出/接受、方向键选择、无候选回退、备用屏幕禁用、参数补全回退、历史记录 |
 | `nyan_terminal_search_test` | 终端查找、大小写、循环跳转与无匹配状态 |
+| `nyan_terminal_render_test` | 光标闪烁局部重绘与 paint region 校验 |
 | `nyan_session_log_test` | 日志缓冲、阈值写入、关闭落盘与错误处理 |
 | `nyan_smoke` | libssh2 密码认证、PTY shell、SFTP 列表/下载/上传（密码与公钥两种认证） |
 | `nyan_ssh_worker_test` | 主机密钥交互回调、密码认证、keyboard-interactive 两轮问答、密码失败后自动回退、Shell 读写、线程退出 |
@@ -238,7 +239,13 @@ python -m pip install paramiko
 .\scripts\bench.ps1 -OpenSslRoot $env:OPENSSL_ROOT_DIR --mb 8 --chunk-kb 32 --frames 120
 ```
 
-基准覆盖 ANSI 解析、终端 feed、全屏绘制、回滚区搜索和日志写入。当前基线记录见
+SFTP 大文件缓冲基准：
+
+```powershell
+.\scripts\sftp-bench.ps1 -SkipBuild
+```
+
+基准覆盖 ANSI 解析、终端 feed、全屏绘制、回滚区搜索、日志写入和 SFTP 64/128/256 KiB 缓冲。当前基线记录见
 `docs/performance/2026-12-03-terminal-baseline.md`。
 也可以手动启动测试服务器：
 

@@ -230,7 +230,11 @@ TerminalWidget::TerminalWidget(QWidget *parent)
     m_blinkTimer->setInterval(kBlinkIntervalMs);
     connect(m_blinkTimer, &QTimer::timeout, this, [this] {
         m_cursorOn = !m_cursorOn;
-        update();
+        const QRect rect = cursorRect();
+        if (rect.isEmpty())
+            update();
+        else
+            update(rect);
     });
 
     m_searchRefreshTimer = new QTimer(this);
@@ -384,6 +388,7 @@ void TerminalWidget::resetScreen()
     m_screen.reset();
     m_searchCacheDirty = true;
     m_searchLineCache.clear();
+    m_searchColumnCache.clear();
     m_scrollOffset = 0;
     m_hasSelection = false;
     m_selecting = false;
@@ -525,8 +530,11 @@ void TerminalWidget::scheduleRender()
 
 void TerminalWidget::scheduleSearchRefresh()
 {
-    if (m_searchRefreshTimer && !m_searchRefreshTimer->isActive())
-        m_searchRefreshTimer->start();
+    if (!m_searchRefreshTimer)
+        return;
+    // Debounce while output is streaming. Each new chunk postpones the full
+    // scrollback scan, so a busy session cannot trigger a scan every 120 ms.
+    m_searchRefreshTimer->start(200);
 }
 
 void TerminalWidget::rebuildSearchMatches()
@@ -555,6 +563,8 @@ void TerminalWidget::rebuildSearchMatches()
         m_searchLineCache.resize(total);
         for (int row = 0; row < total; ++row)
             m_searchLineCache[row] = m_screen.lineText(row);
+        m_searchColumnCache.clear();
+        m_searchColumnCache.resize(total);
         m_searchCacheDirty = false;
     }
     for (int row = 0; row < total; ++row) {
@@ -563,18 +573,19 @@ void TerminalWidget::rebuildSearchMatches()
         if (offset < 0)
             continue;
 
-        // Build the character-to-cell map only for rows that actually contain
-        // the query.  The previous implementation paid this cost for every row.
-        const QVector<Cell> &cells = m_screen.lineAt(row);
-        QVector<int> cellForCharacter;
-        cellForCharacter.reserve(text.size());
-        for (int col = 0; col < cells.size(); ++col) {
-            const Cell &cell = cells.at(col);
-            if (cell.width == 0 || cell.ch == 0)
-                continue;
-            const int glyphLength = QChar::requiresSurrogates(cell.ch) ? 2 : 1;
-            for (int character = 0; character < glyphLength; ++character)
-                cellForCharacter.append(col);
+        // Build and retain the character-to-cell map only for rows that match.
+        QVector<int> &cellForCharacter = m_searchColumnCache[row];
+        if (cellForCharacter.isEmpty()) {
+            const QVector<Cell> &cells = m_screen.lineAt(row);
+            cellForCharacter.reserve(text.size());
+            for (int col = 0; col < cells.size(); ++col) {
+                const Cell &cell = cells.at(col);
+                if (cell.width == 0 || cell.ch == 0)
+                    continue;
+                const int glyphLength = QChar::requiresSurrogates(cell.ch) ? 2 : 1;
+                for (int character = 0; character < glyphLength; ++character)
+                    cellForCharacter.append(col);
+            }
         }
 
         while (offset >= 0) {
@@ -954,6 +965,25 @@ int TerminalWidget::selectionRowAt(int y) const
     return qBound(0, absolute, qMax(0, m_screen.totalLines() - 1));
 }
 
+QRect TerminalWidget::cursorRect() const
+{
+    if (m_scrollOffset != 0 || !m_screen.cursorVisible())
+        return {};
+    const int top = m_screen.screenTop() - m_scrollOffset;
+    const int absoluteRow = m_screen.absoluteRow(m_screen.cursorRow());
+    if (absoluteRow < top || absoluteRow >= top + m_screen.rows())
+        return {};
+
+    const int screenRow = absoluteRow - top;
+    const int column = qBound(0, m_screen.cursorCol(), m_screen.columns() - 1);
+    const Cell &cell = m_screen.cellAt(absoluteRow, column);
+    const int width = qMax(1, static_cast<int>(cell.width));
+    const QRect contentRect(m_paddingLeft, m_paddingTop, m_screen.columns() * m_cellWidth,
+                            m_screen.rows() * m_cellHeight);
+    QRect rect(m_paddingLeft + column * m_cellWidth, m_paddingTop + screenRow * m_cellHeight,
+               width * m_cellWidth, m_cellHeight);
+    return rect.adjusted(-1, -1, 1, 1).intersected(contentRect);
+}
 int TerminalWidget::selectionColumnAt(int x) const
 {
     const int contentWidth = m_screen.columns() * m_cellWidth;
@@ -986,7 +1016,7 @@ void TerminalWidget::moveSelectionTo(const QPoint &position)
     update();
 }
 
-void TerminalWidget::paintEvent(QPaintEvent *)
+void TerminalWidget::paintEvent(QPaintEvent *event)
 {
     const ui::Palette &palette = ui::Theme::instance().palette();
     QPainter painter(this);
@@ -1002,12 +1032,21 @@ void TerminalWidget::paintEvent(QPaintEvent *)
     const int columns = m_screen.columns();
     const QRectF contentRect(m_paddingLeft, m_paddingTop, columns * m_cellWidth, rows * m_cellHeight);
 
+    const QRect viewportRect(m_paddingLeft, m_paddingTop, columns * m_cellWidth, rows * m_cellHeight);
+    const QRect paintRect = event ? event->rect().intersected(viewportRect) : viewportRect;
+    const int firstPaintRow = paintRect.isEmpty()
+                                 ? 1
+                                 : qBound(0, (paintRect.top() - m_paddingTop) / m_cellHeight, rows - 1);
+    const int lastPaintRow = paintRect.isEmpty()
+                                ? 0
+                                : qBound(firstPaintRow, (paintRect.bottom() - m_paddingTop) / m_cellHeight, rows - 1);
+
     SelectionPoint selStart = m_selectionStart;
     SelectionPoint selEnd = m_selectionEnd;
     if (selEnd.row < selStart.row || (selEnd.row == selStart.row && selEnd.col < selStart.col))
         std::swap(selStart, selEnd);
 
-    for (int row = 0; row < rows; ++row) {
+    for (int row = firstPaintRow; row <= lastPaintRow; ++row) {
         const int absoluteRow = top + row;
         if (absoluteRow < 0 || absoluteRow >= m_screen.totalLines())
             continue;
@@ -1164,7 +1203,9 @@ void TerminalWidget::paintEvent(QPaintEvent *)
 
     if (m_scrollOffset == 0 && m_screen.cursorVisible()) {
         const int cursorRow = m_screen.absoluteRow(m_screen.cursorRow());
-        if (cursorRow >= top && cursorRow < top + rows) {
+        const int cursorScreenRow = cursorRow - top;
+        if (cursorRow >= top && cursorRow < top + rows && cursorScreenRow >= firstPaintRow
+            && cursorScreenRow <= lastPaintRow) {
             const int screenRow = cursorRow - top;
             const int col = qBound(0, m_screen.cursorCol(), columns - 1);
             const Cell &cell = m_screen.cellAt(cursorRow, col);

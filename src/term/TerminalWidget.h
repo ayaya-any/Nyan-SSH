@@ -121,6 +121,7 @@ private:
     void hideCompletionPopup();
     void recordCurrentCommand();
     void updateCompletionPopupGeometry();
+    QRect cursorRect() const;
     void updateCompletionPopupStyle();
 
     TerminalScreen m_screen;
@@ -159,6 +160,7 @@ private:
     bool m_searchCaseSensitive = false;
     QVector<SearchMatch> m_searchMatches;
     QVector<QString> m_searchLineCache;
+    QVector<QVector<int>> m_searchColumnCache;
     bool m_searchCacheDirty = true;
     int m_searchCurrent = -1;
 

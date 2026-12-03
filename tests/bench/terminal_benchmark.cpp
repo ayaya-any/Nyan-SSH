@@ -5,13 +5,16 @@
 
 #include "term/TerminalScreen.h"
 #include "core/SessionLogWriter.h"
+#include "core/AppPaths.h"
 #include "term/TerminalWidget.h"
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QFile>
+#include <QDir>
 #include <QImage>
 #include <QPainter>
 #include <QSysInfo>
@@ -282,6 +285,49 @@ int main(int argc, char **argv)
             reportThroughput(QStringLiteral("Log buffered write"), data.size(),
                              timer.nsecsElapsed() / 1.0e6);
         }
+    }
+    // 8. Real application-data log path.
+    {
+        const QString logDir = nyan::AppPaths::logsDir();
+        if (!QDir().mkpath(logDir)) {
+            out() << "Log AppData: cannot create " << logDir << "\n";
+        }
+        const QString suffix = QStringLiteral("%1-%2.log")
+                                   .arg(QCoreApplication::applicationPid())
+                                   .arg(QDateTime::currentMSecsSinceEpoch());
+        const QString flushPath = QDir(logDir).filePath(QStringLiteral("bench-flush-%1").arg(suffix));
+        const QString bufferPath = QDir(logDir).filePath(QStringLiteral("bench-buffer-%1").arg(suffix));
+
+        QFile flushFile(flushPath);
+        if (flushFile.open(QIODevice::WriteOnly)) {
+            QElapsedTimer timer;
+            timer.start();
+            for (int offset = 0; offset < data.size(); offset += chunkBytes) {
+                flushFile.write(data.constData() + offset, qMin(chunkBytes, data.size() - offset));
+                flushFile.flush();
+            }
+            flushFile.close();
+            reportThroughput(QStringLiteral("Log flush/chunk (AppData)"), data.size(),
+                             timer.nsecsElapsed() / 1.0e6);
+        } else {
+            out() << "Log flush/chunk (AppData): cannot open log file\n";
+        }
+        QFile::remove(flushPath);
+
+        nyan::SessionLogWriter writer;
+        QString error;
+        if (writer.open(bufferPath, &error)) {
+            QElapsedTimer timer;
+            timer.start();
+            for (int offset = 0; offset < data.size(); offset += chunkBytes)
+                writer.append(data.mid(offset, qMin(chunkBytes, data.size() - offset)), &error);
+            writer.close(&error);
+            reportThroughput(QStringLiteral("Log buffered (AppData)"), data.size(),
+                             timer.nsecsElapsed() / 1.0e6);
+        } else {
+            out() << "Log buffered (AppData): " << error << "\n";
+        }
+        QFile::remove(bufferPath);
     }
     out().flush();
     return 0;
