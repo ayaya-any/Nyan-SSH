@@ -1,4 +1,5 @@
 #include "ui/Sidebar.h"
+#include "ui/WelcomePage.h"
 
 #include <QAbstractItemModel>
 #include <QApplication>
@@ -6,6 +7,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QSet>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -91,6 +93,21 @@ private slots:
         QCOMPARE(resetSpy.count(), 0);
     }
 
+    void sameRevisionSkipsModelReset()
+    {
+        Sidebar sidebar;
+        const QVector<SessionProfile> profiles = {
+            profile(QStringLiteral("a"), QStringLiteral("Alpha"), 3000),
+            profile(QStringLiteral("b"), QStringLiteral("Beta"), 2000),
+        };
+        sidebar.setProfiles(profiles, 7);
+        QAbstractItemModel *model = listModel(&sidebar);
+        QVERIFY(model);
+        QSignalSpy resetSpy(model, &QAbstractItemModel::modelReset);
+        sidebar.setProfiles(profiles, 7);
+        QCOMPARE(resetSpy.count(), 0);
+    }
+
     void changedProfileUpdatesModelData()
     {
         Sidebar sidebar;
@@ -99,16 +116,18 @@ private slots:
             profile(QStringLiteral("b"), QStringLiteral("Beta"), 2000),
             profile(QStringLiteral("c"), QStringLiteral("Gamma"), 1000),
         };
-        sidebar.setProfiles(profiles);
+        sidebar.setProfiles(profiles, 20);
 
         QAbstractItemModel *model = listModel(&sidebar);
         QVERIFY(model);
         QSignalSpy resetSpy(model, &QAbstractItemModel::modelReset);
+        QSignalSpy dataSpy(model, &QAbstractItemModel::dataChanged);
 
         profiles[1].name = QStringLiteral("Beta renamed");
-        sidebar.setProfiles(profiles);
+        sidebar.setProfiles(profiles, 21);
 
-        QVERIFY(resetSpy.count() > 0);
+        QCOMPARE(resetSpy.count(), 0);
+        QVERIFY(dataSpy.count() > 0);
         QCOMPARE(model->rowCount(), 3);
         QCOMPARE(model->data(model->index(1, 0), Qt::DisplayRole).toString(),
                  QStringLiteral("Beta renamed"));
@@ -173,6 +192,27 @@ private slots:
         QCOMPARE(spy.takeFirst().at(0).toString(), QStringLiteral("a"));
     }
 
+    void welcomeRecentCardsAreReused()
+    {
+        WelcomePage page;
+        QVector<SessionProfile> profiles = {
+            profile(QStringLiteral("a"), QStringLiteral("Alpha"), 4000),
+            profile(QStringLiteral("b"), QStringLiteral("Beta"), 3000),
+            profile(QStringLiteral("c"), QStringLiteral("Gamma"), 2000),
+            profile(QStringLiteral("d"), QStringLiteral("Delta"), 1000),
+        };
+        page.setProfiles(profiles);
+        QVector<QWidget *> first = page.findChildren<QWidget *>(QStringLiteral("recentSessionCard"));
+        QCOMPARE(first.size(), 4);
+
+        profiles[0].name = QStringLiteral("Alpha renamed");
+        page.setProfiles(profiles);
+        QVector<QWidget *> second = page.findChildren<QWidget *>(QStringLiteral("recentSessionCard"));
+        QCOMPARE(second.size(), 4);
+        QCOMPARE(QSet<QWidget *>(first.cbegin(), first.cend()),
+                 QSet<QWidget *>(second.cbegin(), second.cend()));
+    }
+
     void reordersWhenLastUsedChanges()
     {
         Sidebar sidebar;
@@ -181,15 +221,19 @@ private slots:
             profile(QStringLiteral("b"), QStringLiteral("Beta"), 2000),
             profile(QStringLiteral("c"), QStringLiteral("Gamma"), 1000),
         };
-        sidebar.setProfiles(profiles);
+        sidebar.setProfiles(profiles, 30);
 
         QAbstractItemModel *model = listModel(&sidebar);
         QVERIFY(model);
         QCOMPARE(ids(model), QStringList({QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}));
+        QSignalSpy resetSpy(model, &QAbstractItemModel::modelReset);
+        QSignalSpy layoutSpy(model, &QAbstractItemModel::layoutChanged);
 
         profiles[2].lastUsedAt = QDateTime::fromSecsSinceEpoch(4000);
-        sidebar.setProfiles(profiles);
+        sidebar.setProfiles(profiles, 31);
 
+        QCOMPARE(resetSpy.count(), 0);
+        QVERIFY(layoutSpy.count() > 0);
         QCOMPARE(ids(model), QStringList({QStringLiteral("c"), QStringLiteral("a"), QStringLiteral("b")}));
     }
 };

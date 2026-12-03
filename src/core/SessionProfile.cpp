@@ -160,21 +160,33 @@ QJsonObject SessionProfile::toJson() const
 {
     QJsonObject object;
     object.insert(QStringLiteral("id"), id);
-    object.insert(QStringLiteral("name"), name);
-    object.insert(QStringLiteral("host"), host);
     object.insert(QStringLiteral("port"), static_cast<int>(port));
-    object.insert(QStringLiteral("username"), username);
     object.insert(QStringLiteral("auth"), authToString(auth));
-    object.insert(QStringLiteral("keyPath"), privateKeyPath);
-    object.insert(QStringLiteral("note"), note);
-    object.insert(QStringLiteral("color"), color);
-    object.insert(QStringLiteral("rememberPassword"), rememberPassword);
-    object.insert(QStringLiteral("autoLogin"), autoLogin);
-    object.insert(QStringLiteral("keepAliveSeconds"), keepAliveSeconds);
-    object.insert(QStringLiteral("password"), rememberPassword ? m_passwordBlob : QString());
-    object.insert(QStringLiteral("passphrase"), rememberPassword ? m_passphraseBlob : QString());
     object.insert(QStringLiteral("createdAt"), createdAt.toUTC().toString(Qt::ISODate));
-    object.insert(QStringLiteral("lastUsedAt"), lastUsedAt.toUTC().toString(Qt::ISODate));
+
+    const auto insertText = [&object](const QString &key, const QString &value) {
+        if (!value.isEmpty())
+            object.insert(key, value);
+    };
+    insertText(QStringLiteral("name"), name);
+    insertText(QStringLiteral("host"), host);
+    insertText(QStringLiteral("username"), username);
+    insertText(QStringLiteral("keyPath"), privateKeyPath);
+    insertText(QStringLiteral("note"), note);
+    insertText(QStringLiteral("color"), color);
+
+    if (rememberPassword)
+        object.insert(QStringLiteral("rememberPassword"), true);
+    if (autoLogin)
+        object.insert(QStringLiteral("autoLogin"), true);
+    if (keepAliveSeconds != -1)
+        object.insert(QStringLiteral("keepAliveSeconds"), keepAliveSeconds);
+    if (rememberPassword && !m_passwordBlob.isEmpty())
+        object.insert(QStringLiteral("password"), m_passwordBlob);
+    if (rememberPassword && !m_passphraseBlob.isEmpty())
+        object.insert(QStringLiteral("passphrase"), m_passphraseBlob);
+    if (lastUsedAt.isValid())
+        object.insert(QStringLiteral("lastUsedAt"), lastUsedAt.toUTC().toString(Qt::ISODate));
     return object;
 }
 

@@ -322,3 +322,77 @@ remain a measurement gap rather than a regression signal.
    indices before the first page.
 3. AppData log-path measurements should be repeated in an unrestricted
    environment.
+
+## 2026-12-03 Second Optimization Audit Pass
+
+Clean Release rebuild, Qt 6.12.0, Windows 11 24H2.
+
+### Sidebar scaling
+
+Sidebar now uses a SessionStore revision for O(1) unchanged refreshes, builds
+search keys lazily, updates changed rows with dataChanged/layoutChanged instead
+of a full model reset, and no longer stores a duplicate profile vector.
+Medians of three runs:
+
+| Profiles | First build | Unchanged | One changed | Search cold | Search warm |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.49 ms | 0.00 ms | 0.76 ms | 1.73 ms | 0.23 ms |
+| 5,000 | 2.53 ms | 0.00 ms | 3.29 ms | 5.21 ms | 0.53 ms |
+| 10,000 | 4.85 ms | 0.00 ms | 7.13 ms | 9.91 ms | 0.84 ms |
+
+For comparison, before this pass the 5,000-profile numbers were about
+19.1 ms first build, 11.5 ms unchanged and 19.3 ms for one changed profile.
+Cold search pays the one-time search-key build; later keystrokes use the cache.
+
+### Session persistence and recent profiles
+
+`SessionStore::recent(4)` now uses `std::partial_sort_copy` and no longer copies
+the complete profile list. In the session-store benchmark, recent(4) takes
+0.18 ms with 1,000 profiles and about 1.0 ms with 5,000 profiles.
+
+Full snapshot persistence remains background work, with a synchronous flush on
+close. The JSON writer now omits empty and default fields; the worker-side
+snapshot is about 20 ms for 1,000 profiles and 88 ms for 5,000 profiles, down
+from about 24 ms and 113 ms. A format change would still be required to
+reduce the close-time worst case further.
+
+### Terminal input and paint
+
+`TerminalScreen::feed()` now parses the original byte buffer directly when no
+partial UTF-8 sequence is pending, and runs printable ASCII through a fast path.
+Terminal paint no longer resolves background colors for ordinary default cells.
+Five runs; table uses medians:
+
+| Metric | Median |
+| --- | ---: |
+| ANSI parser feed | 110.70 MiB/s |
+| TerminalWidget feed | 96.16 MiB/s |
+| Full-screen paint | 4.48 ms avg / 5.07 ms p95 |
+| Search cold scan | 5.75 ms |
+| Search warm, 10% matching rows | 1.05 ms |
+| 1 MiB streaming feed+paint | 14.01 ms / 1 paint |
+
+### SFTP upload buffer and file model
+
+The production SFTP upload path now reads into one reusable 256 KiB buffer
+instead of allocating a QByteArray for every block. Five 16 MiB rounds produced
+medians of 111.63 MiB/s upload and 221.68 MiB/s download for 256 KiB.
+
+RemoteFileModel precomputes case-folded name keys for unsorted default-name
+sorts. The normal SFTP path is already worker-sorted, so a 50,000-entry
+pre-sorted model load remains below 1 ms; the unsorted fallback is about
+40 ms.
+
+### Welcome page
+
+WelcomePage now updates and reuses its four recent-session cards instead of
+deleting and recreating them on every profile refresh.
+
+### Remaining candidates
+
+1. Very large session libraries still pay about 88 ms for a full compact JSON
+   snapshot at close time. An incremental or binary persistence format would be
+   needed to improve that path safely.
+2. AppData log-path measurements still require an unrestricted environment.
+3. The unsorted 50,000-entry file-model fallback could be improved with a
+   more specialized name-sort representation.

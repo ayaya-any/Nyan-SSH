@@ -7,6 +7,7 @@
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QFontMetrics>
+#include <QHash>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -72,6 +73,21 @@ quint64 profilesFingerprint(const QVector<SessionProfile> &profiles)
     return hash;
 }
 
+bool profileDisplayEquals(const SessionProfile &a, const SessionProfile &b)
+{
+    return a.id == b.id
+        && a.name == b.name
+        && a.host == b.host
+        && a.port == b.port
+        && a.username == b.username
+        && a.auth == b.auth
+        && a.privateKeyPath == b.privateKeyPath
+        && a.color == b.color
+        && a.rememberPassword == b.rememberPassword
+        && a.autoLogin == b.autoLogin
+        && a.hasPassword() == b.hasPassword();
+}
+
 } // namespace
 
 class SessionListModel final : public QAbstractListModel {
@@ -93,9 +109,84 @@ public:
 
     void setProfiles(QVector<SessionProfile> profiles)
     {
+        if (m_filter.isEmpty() && !m_profiles.isEmpty()
+            && m_profiles.size() == profiles.size()) {
+            QHash<QString, int> newRows;
+            newRows.reserve(profiles.size());
+            for (int index = 0; index < profiles.size(); ++index)
+                newRows.insert(profiles.at(index).id, index);
+
+            bool sameSet = true;
+            for (const SessionProfile &profile : m_profiles) {
+                if (!newRows.contains(profile.id)) {
+                    sameSet = false;
+                    break;
+                }
+            }
+
+            if (sameSet) {
+                bool sameOrder = true;
+                for (int index = 0; index < profiles.size(); ++index) {
+                    if (m_profiles.at(index).id != profiles.at(index).id) {
+                        sameOrder = false;
+                        break;
+                    }
+                }
+
+                if (sameOrder) {
+                    int firstChanged = -1;
+                    int lastChanged = -1;
+                    for (int index = 0; index < profiles.size(); ++index) {
+                        if (profileDisplayEquals(m_profiles.at(index), profiles.at(index)))
+                            continue;
+                        if (firstChanged < 0)
+                            firstChanged = index;
+                        lastChanged = index;
+                    }
+                    m_profiles = std::move(profiles);
+                    m_filterKeys.clear();
+                    m_filterKeysValid = false;
+                    if (firstChanged >= 0)
+                        emit dataChanged(index(firstChanged, 0), index(lastChanged, 0));
+                    return;
+                }
+
+                QModelIndexList oldIndexes = persistentIndexList();
+                QModelIndexList newIndexes;
+                newIndexes.reserve(oldIndexes.size());
+                bool mappedAll = true;
+                for (const QModelIndex &oldIndex : oldIndexes) {
+                    if (!oldIndex.isValid() || oldIndex.row() < 0
+                        || oldIndex.row() >= m_profiles.size()) {
+                        mappedAll = false;
+                        break;
+                    }
+                    const int newRow = newRows.value(m_profiles.at(oldIndex.row()).id, -1);
+                    if (newRow < 0) {
+                        mappedAll = false;
+                        break;
+                    }
+                    newIndexes.append(oldIndex.sibling(newRow, oldIndex.column()));
+                }
+
+                if (mappedAll) {
+                    emit layoutAboutToBeChanged({}, QAbstractItemModel::VerticalSortHint);
+                    m_profiles = std::move(profiles);
+                    m_filterKeys.clear();
+                    m_filterKeysValid = false;
+                    changePersistentIndexList(oldIndexes, newIndexes);
+                    emit layoutChanged({}, QAbstractItemModel::VerticalSortHint);
+                    return;
+                }
+            }
+        }
+
         beginResetModel();
         m_profiles = std::move(profiles);
-        rebuildFilterKeys();
+        m_filterKeys.clear();
+        m_filterKeysValid = false;
+        if (!m_filter.isEmpty())
+            rebuildFilterKeys();
         rebuildVisibleRows();
         endResetModel();
     }
@@ -108,6 +199,8 @@ public:
 
         beginResetModel();
         m_filter = normalized;
+        if (!m_filter.isEmpty() && !m_filterKeysValid)
+            rebuildFilterKeys();
         rebuildVisibleRows();
         endResetModel();
     }
@@ -188,6 +281,7 @@ private:
             key += profile.username;
             m_filterKeys.append(key.toCaseFolded());
         }
+        m_filterKeysValid = true;
     }
 
     void rebuildVisibleRows()
@@ -207,6 +301,7 @@ private:
     QStringList m_filterKeys;
     QVector<int> m_visibleRows;
     QString m_filter;
+    bool m_filterKeysValid = false;
 };
 
 namespace {
@@ -551,18 +646,29 @@ void Sidebar::setBackdropActive(bool active)
 
 void Sidebar::setProfiles(const QVector<SessionProfile> &profiles)
 {
-    const quint64 fingerprint = profilesFingerprint(profiles);
-    if (m_profilesFingerprintValid && fingerprint == m_profilesFingerprint)
+    setProfiles(profiles, 0);
+}
+
+void Sidebar::setProfiles(const QVector<SessionProfile> &profiles, quint64 revision)
+{
+    if (revision != 0 && m_profilesRevision != 0 && revision == m_profilesRevision)
         return;
+
+    quint64 fingerprint = 0;
+    if (revision == 0) {
+        fingerprint = profilesFingerprint(profiles);
+        if (m_profilesFingerprintValid && fingerprint == m_profilesFingerprint)
+            return;
+    }
 
     QVector<SessionProfile> sorted = profiles;
     std::sort(sorted.begin(), sorted.end(), profileNewer);
 
-    m_profilesFingerprint = fingerprint;
-    m_profilesFingerprintValid = true;
-    m_profiles = std::move(sorted);
+    m_profilesRevision = revision;
+    m_profilesFingerprint = revision == 0 ? fingerprint : 0;
+    m_profilesFingerprintValid = revision == 0;
     if (m_listModel)
-        m_listModel->setProfiles(m_profiles);
+        m_listModel->setProfiles(std::move(sorted));
     updateListState();
 }
 

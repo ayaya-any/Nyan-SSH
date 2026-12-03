@@ -29,12 +29,14 @@ QLabel *mutedLabel(const QString &text, int pointSize = 9)
     return label;
 }
 
+} // namespace
+
 class RecentCard : public MCard {
 public:
     explicit RecentCard(const SessionProfile &profile, QWidget *parent = nullptr)
         : MCard(parent)
-        , m_id(profile.id)
     {
+        setObjectName(QStringLiteral("recentSessionCard"));
         setHoverable(true);
         setCursor(Qt::PointingHandCursor);
         setFixedHeight(68);
@@ -49,19 +51,28 @@ public:
 
         auto *textLayout = new QVBoxLayout;
         textLayout->setSpacing(3);
-        auto *name = new QLabel(profile.displayName());
-        name->setFont(Theme::instance().uiFont(9.5, QFont::DemiBold));
-        auto *host = new QLabel(profile.subtitle());
-        host->setProperty("role", QStringLiteral("muted"));
-        host->setFont(Theme::instance().uiFont(8.3));
-        textLayout->addWidget(name);
-        textLayout->addWidget(host);
+        m_name = new QLabel;
+        m_host = new QLabel;
+        m_host->setProperty("role", QStringLiteral("muted"));
+        textLayout->addWidget(m_name);
+        textLayout->addWidget(m_host);
         layout->addLayout(textLayout, 1);
 
-        auto *arrow = new QLabel;
-        arrow->setPixmap(Icons::pixmap(QStringLiteral("chevron-right"),
-                                       Theme::instance().palette().textFaint, 16, 2.0));
-        layout->addWidget(arrow);
+        m_arrow = new QLabel;
+        layout->addWidget(m_arrow);
+        setProfile(profile);
+    }
+
+    void setProfile(const SessionProfile &profile)
+    {
+        m_id = profile.id;
+        m_name->setText(profile.displayName());
+        m_name->setFont(Theme::instance().uiFont(9, QFont::DemiBold));
+        m_host->setText(profile.subtitle());
+        m_host->setFont(Theme::instance().uiFont(8));
+        m_arrow->setPixmap(Icons::pixmap(QStringLiteral("chevron-right"),
+                                         Theme::instance().palette().textFaint, 16, 2.0));
+        setToolTip(QStringLiteral("%1\n%2").arg(profile.displayName(), profile.subtitle()));
     }
 
     std::function<void(const QString &)> activatedCallback;
@@ -80,9 +91,10 @@ protected:
 
 private:
     QString m_id;
+    QLabel *m_name = nullptr;
+    QLabel *m_host = nullptr;
+    QLabel *m_arrow = nullptr;
 };
-
-} // namespace
 
 WelcomePage::WelcomePage(QWidget *parent)
     : QWidget(parent)
@@ -302,18 +314,23 @@ void WelcomePage::rebuildRecent()
 {
     if (!m_recentGrid)
         return;
-    while (QLayoutItem *item = m_recentGrid->takeAt(0)) {
-        if (item->widget())
-            item->widget()->deleteLater();
-        delete item;
-    }
 
     const int shown = qMin(4, m_profiles.size());
-    for (int i = 0; i < shown; ++i) {
-        auto *card = new RecentCard(m_profiles.at(i), m_recentContainer);
-        card->activatedCallback = [this](const QString &id) { emit connectRequested(id); };
-        m_recentGrid->addWidget(card, i / 2, i % 2);
+    while (m_recentCards.size() > shown) {
+        RecentCard *card = m_recentCards.takeLast();
+        m_recentGrid->removeWidget(card);
+        card->hide();
+        card->deleteLater();
     }
+    while (m_recentCards.size() < shown) {
+        auto *card = new RecentCard(m_profiles.at(m_recentCards.size()), m_recentContainer);
+        card->activatedCallback = [this](const QString &id) { emit connectRequested(id); };
+        m_recentGrid->addWidget(card, m_recentCards.size() / 2, m_recentCards.size() % 2);
+        m_recentCards.append(card);
+    }
+    for (int index = 0; index < shown; ++index)
+        m_recentCards.at(index)->setProfile(m_profiles.at(index));
+
     m_recentGrid->setColumnStretch(0, 1);
     m_recentGrid->setColumnStretch(1, 1);
     m_recentEmpty->setVisible(shown == 0);

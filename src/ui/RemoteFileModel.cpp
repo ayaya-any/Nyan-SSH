@@ -249,7 +249,9 @@ void RemoteFileModel::rebuild()
     m_visibleRows.reserve(m_entries->size());
     m_permissionKeys.resize(m_entries->size());
     m_nameKeys.clear();
-    if (m_sortColumn == PermissionColumn) {
+    const bool unsortedDefaultNameOrder =
+        !m_entriesSorted && m_sortColumn == NameColumn && m_sortOrder == Qt::AscendingOrder;
+    if (m_sortColumn == PermissionColumn || unsortedDefaultNameOrder) {
         m_nameKeys.resize(m_entries->size());
         for (int index = 0; index < m_entries->size(); ++index)
             m_nameKeys[index] = m_entries->at(index).name.toCaseFolded();

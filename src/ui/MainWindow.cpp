@@ -474,7 +474,7 @@ void MainWindow::loadData()
 
 void MainWindow::refreshLibrary()
 {
-    m_sidebar->setProfiles(m_sessions.profiles());
+    m_sidebar->setProfiles(m_sessions.profiles(), m_sessions.revision());
     m_welcome->setProfiles(m_sessions.recent(4));
     m_welcome->setStats(m_sessions.profiles().size(), m_hostKeys.count());
     updateActiveCount();

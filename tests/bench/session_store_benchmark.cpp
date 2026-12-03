@@ -80,10 +80,18 @@ int main(int argc, char **argv)
     }
     std::sort(samples.begin(), samples.end());
     const double median = samples.at(samples.size() / 2);
+
+    QElapsedTimer recentTimer;
+    recentTimer.start();
+    const QVector<SessionProfile> recent = store.recent(4);
+    const double recentMs = recentTimer.nsecsElapsed() / 1.0e6;
+
     out() << "Nyan SSH session-store benchmark | Qt " << qVersion() << "\n";
     out() << count << " profiles: median=" << QString::number(median, 'f', 2)
           << " ms, min=" << QString::number(samples.first(), 'f', 2)
-          << " ms, max=" << QString::number(samples.last(), 'f', 2) << " ms\n";
+          << " ms, max=" << QString::number(samples.last(), 'f', 2)
+          << " ms, recent4=" << QString::number(recentMs, 'f', 3)
+          << " ms (returned=" << recent.size() << ")\n";
     out().flush();
     return 0;
 }

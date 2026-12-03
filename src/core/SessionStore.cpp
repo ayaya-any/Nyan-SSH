@@ -22,6 +22,7 @@ bool SessionStore::load(QString *error)
 {
     m_profiles.clear();
     m_indices.clear();
+    bumpRevision();
     QFile file(m_path);
     if (!file.exists())
         return true;
@@ -106,6 +107,14 @@ void SessionStore::setProfiles(const QVector<SessionProfile> &profiles)
 {
     m_profiles = profiles;
     rebuildIndex();
+    bumpRevision();
+}
+
+void SessionStore::bumpRevision()
+{
+    ++m_revision;
+    if (m_revision == 0)
+        ++m_revision;
 }
 
 void SessionStore::rebuildIndex()
@@ -138,10 +147,12 @@ void SessionStore::upsert(const SessionProfile &profile)
     const int index = indexOf(profile.id);
     if (index >= 0) {
         m_profiles[index] = profile;
+        bumpRevision();
         return;
     }
     m_profiles.append(profile);
     m_indices.insert(profile.id, m_profiles.size() - 1);
+    bumpRevision();
 }
 
 bool SessionStore::remove(const QString &id)
@@ -151,6 +162,7 @@ bool SessionStore::remove(const QString &id)
         return false;
     m_profiles.removeAt(index);
     rebuildIndex();
+    bumpRevision();
     return true;
 }
 
@@ -160,26 +172,42 @@ void SessionStore::touch(const QString &id)
     if (!profile)
         return;
     profile->lastUsedAt = QDateTime::currentDateTimeUtc();
+    bumpRevision();
 }
 
 QVector<SessionProfile> SessionStore::recent(int limit) const
 {
-    QVector<SessionProfile> copy = m_profiles;
     const auto newer = [](const SessionProfile &a, const SessionProfile &b) {
         const QDateTime at = a.lastUsedAt.isValid() ? a.lastUsedAt : a.createdAt;
         const QDateTime bt = b.lastUsedAt.isValid() ? b.lastUsedAt : b.createdAt;
-        if (at == bt)
-            return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
+        if (at == bt) {
+            const int byName = QString::compare(a.name, b.name, Qt::CaseInsensitive);
+            if (byName != 0)
+                return byName < 0;
+            return QString::compare(a.id, b.id, Qt::CaseInsensitive) < 0;
+        }
         return at > bt;
     };
-    const int count = limit > 0 ? qMin(limit, copy.size()) : copy.size();
-    if (count < copy.size()) {
-        std::partial_sort(copy.begin(), copy.begin() + count, copy.end(), newer);
-        copy.resize(count);
-    } else {
+
+    if (limit <= 0) {
+        QVector<SessionProfile> copy = m_profiles;
         std::sort(copy.begin(), copy.end(), newer);
+        return copy;
     }
-    return copy;
+
+    const int count = qMin(limit, m_profiles.size());
+    if (count == 0)
+        return {};
+    if (count == m_profiles.size()) {
+        QVector<SessionProfile> copy = m_profiles;
+        std::sort(copy.begin(), copy.end(), newer);
+        return copy;
+    }
+
+    QVector<SessionProfile> result(count);
+    std::partial_sort_copy(m_profiles.cbegin(), m_profiles.cend(), result.begin(), result.end(),
+                           newer);
+    return result;
 }
 
 } // namespace nyan

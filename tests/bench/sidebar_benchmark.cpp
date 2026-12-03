@@ -43,33 +43,41 @@ void runCase(int count)
     QVector<SessionProfile> profiles = makeProfiles(count);
     QElapsedTimer timer;
 
+    quint64 revision = 1;
     timer.start();
-    sidebar.setProfiles(profiles);
+    sidebar.setProfiles(profiles, revision);
     const double firstMs = timer.nsecsElapsed() / 1.0e6;
 
     timer.restart();
-    sidebar.setProfiles(profiles);
+    sidebar.setProfiles(profiles, revision);
     const double unchangedMs = timer.nsecsElapsed() / 1.0e6;
 
     profiles[count / 2].name += QStringLiteral(" updated");
     timer.restart();
-    sidebar.setProfiles(profiles);
+    sidebar.setProfiles(profiles, ++revision);
     const double changedMs = timer.nsecsElapsed() / 1.0e6;
 
-    double searchMs = -1.0;
+    double searchColdMs = -1.0;
+    double searchWarmMs = -1.0;
     if (auto *search = sidebar.findChild<QLineEdit *>(QStringLiteral("mTextFieldEdit"))) {
         timer.restart();
         search->setText(QStringLiteral("Profile %1").arg(count / 2));
-        searchMs = timer.nsecsElapsed() / 1.0e6;
+        searchColdMs = timer.nsecsElapsed() / 1.0e6;
+
+        timer.restart();
+        search->setText(QStringLiteral("Profile %1").arg(count / 3));
+        searchWarmMs = timer.nsecsElapsed() / 1.0e6;
         search->clear();
     }
 
-    out() << QStringLiteral("%1 profiles: first=%2 ms, unchanged=%3 ms, changed=%4 ms, search=%5 ms\n")
+    out() << QStringLiteral("%1 profiles: first=%2 ms, unchanged=%3 ms, changed=%4 ms, "
+                            "search-cold=%5 ms, search-warm=%6 ms\n")
                  .arg(count)
                  .arg(firstMs, 0, 'f', 2)
                  .arg(unchangedMs, 0, 'f', 2)
                  .arg(changedMs, 0, 'f', 2)
-                 .arg(searchMs, 0, 'f', 3);
+                 .arg(searchColdMs, 0, 'f', 3)
+                 .arg(searchWarmMs, 0, 'f', 3);
 }
 
 } // namespace

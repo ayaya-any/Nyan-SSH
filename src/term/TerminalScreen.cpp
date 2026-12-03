@@ -761,58 +761,77 @@ void TerminalScreen::feed(const QByteArray &bytes)
     if (bytes.isEmpty())
         return;
 
-    QByteArray data = m_utf8Pending;
-    m_utf8Pending.clear();
-    data.append(bytes);
+    const auto parse = [this](const unsigned char *raw, int size) {
+        int i = 0;
+        while (i < size) {
+            if (m_parseState == ParseState::Ground) {
+                int runEnd = i;
+                while (runEnd < size && raw[runEnd] >= 0x20 && raw[runEnd] < 0x7F)
+                    ++runEnd;
+                if (runEnd > i) {
+                    for (int j = i; j < runEnd; ++j)
+                        putChar(raw[j]);
+                    i = runEnd;
+                    continue;
+                }
+            }
 
-    const auto *raw = reinterpret_cast<const unsigned char *>(data.constData());
-    const int size = data.size();
-    int i = 0;
-    while (i < size) {
-        const unsigned char byte = raw[i];
-        if (byte < 0x80) {
-            handleChar(byte);
-            ++i;
-            continue;
-        }
+            const unsigned char byte = raw[i];
+            if (byte < 0x80) {
+                handleChar(byte);
+                ++i;
+                continue;
+            }
 
-        int length = 0;
-        char32_t codepoint = 0;
-        if ((byte & 0xE0) == 0xC0) {
-            length = 2;
-            codepoint = byte & 0x1F;
-        } else if ((byte & 0xF0) == 0xE0) {
-            length = 3;
-            codepoint = byte & 0x0F;
-        } else if ((byte & 0xF8) == 0xF0) {
-            length = 4;
-            codepoint = byte & 0x07;
-        } else {
-            handleChar(0xFFFD);
-            ++i;
-            continue;
-        }
+            int length = 0;
+            char32_t codepoint = 0;
+            if ((byte & 0xE0) == 0xC0) {
+                length = 2;
+                codepoint = byte & 0x1F;
+            } else if ((byte & 0xF0) == 0xE0) {
+                length = 3;
+                codepoint = byte & 0x0F;
+            } else if ((byte & 0xF8) == 0xF0) {
+                length = 4;
+                codepoint = byte & 0x07;
+            } else {
+                handleChar(0xFFFD);
+                ++i;
+                continue;
+            }
 
-        if (i + length > size) {
-            m_utf8Pending = data.mid(i);
-            break;
-        }
-
-        bool valid = true;
-        for (int j = 1; j < length; ++j) {
-            if ((raw[i + j] & 0xC0) != 0x80) {
-                valid = false;
+            if (i + length > size) {
+                m_utf8Pending = QByteArray(reinterpret_cast<const char *>(raw + i), size - i);
                 break;
             }
-            codepoint = (codepoint << 6) | (raw[i + j] & 0x3F);
+
+            bool valid = true;
+            for (int j = 1; j < length; ++j) {
+                if ((raw[i + j] & 0xC0) != 0x80) {
+                    valid = false;
+                    break;
+                }
+                codepoint = (codepoint << 6) | (raw[i + j] & 0x3F);
+            }
+            if (!valid || codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
+                handleChar(0xFFFD);
+                ++i;
+                continue;
+            }
+            handleChar(codepoint);
+            i += length;
         }
-        if (!valid || codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
-            handleChar(0xFFFD);
-            ++i;
-            continue;
-        }
-        handleChar(codepoint);
-        i += length;
+    };
+
+    if (m_utf8Pending.isEmpty()) {
+        parse(reinterpret_cast<const unsigned char *>(bytes.constData()), bytes.size());
+    } else {
+        QByteArray data;
+        data.reserve(m_utf8Pending.size() + bytes.size());
+        data.append(m_utf8Pending);
+        data.append(bytes);
+        m_utf8Pending.clear();
+        parse(reinterpret_cast<const unsigned char *>(data.constData()), data.size());
     }
 
     m_dirty = true;

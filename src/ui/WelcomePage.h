@@ -11,6 +11,7 @@ class QLabel;
 namespace nyan::ui {
 
 class MTextField;
+class RecentCard;
 
 class WelcomePage : public QWidget {
     Q_OBJECT
@@ -41,6 +42,7 @@ private:
     MTextField *m_password = nullptr;
     QLabel *m_errorLabel = nullptr;
     QGridLayout *m_recentGrid = nullptr;
+    QVector<RecentCard *> m_recentCards;
     QWidget *m_recentContainer = nullptr;
     QLabel *m_recentEmpty = nullptr;
     QLabel *m_statsLabel = nullptr;

@@ -193,6 +193,32 @@ private slots:
         QCOMPARE(loaded.profiles().first().id, profile.id);
     }
 
+    void storeRevisionTracksMutations()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SessionStore store(dir.filePath(QStringLiteral("revision.json")));
+        const quint64 initial = store.revision();
+
+        SessionProfile profile;
+        profile.host = QStringLiteral("revision.example.com");
+        profile.username = QStringLiteral("nyan");
+        store.upsert(profile);
+        const quint64 afterUpsert = store.revision();
+        QVERIFY(afterUpsert > initial);
+
+        store.touch(profile.id);
+        const quint64 afterTouch = store.revision();
+        QVERIFY(afterTouch > afterUpsert);
+
+        QVERIFY(store.remove(profile.id));
+        const quint64 afterRemove = store.revision();
+        QVERIFY(afterRemove > afterTouch);
+
+        store.setProfiles({profile});
+        QVERIFY(store.revision() > afterRemove);
+    }
+
     void hostKeyStoreRoundTrip()
     {
         QTemporaryDir dir;
@@ -374,6 +400,16 @@ private slots:
         QCOMPARE(recent.at(0).id, QStringLiteral("profile-4"));
         QCOMPARE(recent.at(1).id, QStringLiteral("profile-3"));
         QCOMPARE(recent.at(2).id, QStringLiteral("profile-2"));
+    }
+
+    void screenHandlesSplitUtf8Chunks()
+    {
+        TerminalScreen screen(10, 2);
+        const QByteArray text = QStringLiteral("A中B").toUtf8();
+        screen.feed(text.left(2));
+        screen.feed(text.mid(2, 1));
+        screen.feed(text.mid(3));
+        QCOMPARE(screen.lineText(0), QStringLiteral("A中B"));
     }
 
     void screenReportsChangedRowsForIncrementalCaches()

@@ -23,6 +23,7 @@ public:
     explicit Sidebar(QWidget *parent = nullptr);
 
     void setProfiles(const QVector<SessionProfile> &profiles);
+    void setProfiles(const QVector<SessionProfile> &profiles, quint64 revision);
     void setActiveSessionCount(int count);
     void setFooterText(const QString &text);
     void setBackdropActive(bool active);
@@ -51,8 +52,8 @@ private:
     QStackedWidget *m_listStack = nullptr;
     QWidget *m_emptyPage = nullptr;
     QLabel *m_emptyLabel = nullptr;
-    QVector<SessionProfile> m_profiles;
     quint64 m_profilesFingerprint = 0;
+    quint64 m_profilesRevision = 0;
     bool m_profilesFingerprintValid = false;
     QWidget *m_expanded = nullptr;
     QWidget *m_rail = nullptr;

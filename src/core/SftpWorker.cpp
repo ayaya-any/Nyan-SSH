@@ -618,25 +618,34 @@ void SftpWorker::uploadFile(int id, const QString &localPath, const QString &rem
     QElapsedTimer stallTimer;
     stallTimer.start();
 
-    while (!localFile.atEnd()) {
+    QByteArray readBuffer(kTransferBufferSize, Qt::Uninitialized);
+    while (true) {
         if (transferCancelled(id)) {
             cancelled = true;
             break;
         }
-        const QByteArray chunk = localFile.read(kTransferBufferSize);
-        if (chunk.isEmpty() && localFile.error() != QFileDevice::NoError) {
+        const qint64 readSize = localFile.read(readBuffer.data(), readBuffer.size());
+        if (readSize < 0) {
             ok = false;
             failure = QStringLiteral("读取本地文件失败：%1").arg(localFile.errorString());
             break;
         }
+        if (readSize == 0) {
+            if (localFile.error() != QFileDevice::NoError) {
+                ok = false;
+                failure = QStringLiteral("读取本地文件失败：%1").arg(localFile.errorString());
+            }
+            break;
+        }
+
         qint64 offset = 0;
-        while (offset < chunk.size()) {
+        while (offset < readSize) {
             if (transferCancelled(id)) {
                 cancelled = true;
                 break;
             }
-            const auto written = libssh2_sftp_write(handle, chunk.constData() + offset,
-                                                    static_cast<size_t>(chunk.size() - offset));
+            const auto written = libssh2_sftp_write(handle, readBuffer.constData() + offset,
+                                                    static_cast<size_t>(readSize - offset));
             if (written > 0) {
                 offset += written;
                 done += written;

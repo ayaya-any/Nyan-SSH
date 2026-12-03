@@ -29,3 +29,15 @@
 - [x] **Task 13:** Re-evaluate the SFTP transfer buffer over five rounds and switch the default to 256 KiB.
 - [x] **Task 14:** Replace terminal changed-row `QSet<int>` tracking with a compact 64-bit bitmap.
 - [x] **Verification:** Clean Release build, full test suite, sidebar/session-store/SFTP/terminal benchmarks.
+
+## Follow-up: Second Optimization Audit
+
+- [x] **Task 15:** Add a SessionStore revision and use it for O(1) unchanged Sidebar refreshes.
+- [x] **Task 16:** Build Sidebar search keys lazily and remove the duplicate profile vector.
+- [x] **Task 17:** Update unchanged Sidebar rows with dataChanged and reordered rows with layoutChanged.
+- [x] **Task 18:** Use `std::partial_sort_copy` for `SessionStore::recent(limit)`.
+- [x] **Task 19:** Remove the per-feed byte copy and add an ASCII run fast path in `TerminalScreen::feed()`.
+- [x] **Task 20:** Reuse the SFTP upload read buffer and reduce terminal paint color work.
+- [x] **Task 21:** Reuse WelcomePage recent cards and precompute RemoteFileModel name sort keys when needed.
+- [x] **Task 22:** Omit empty/default fields from persisted session JSON to reduce snapshot size and save time.
+- [x] **Verification:** Clean Release build, full test suite, sidebar/session/file-model/terminal/SFTP benchmarks, UI screenshot and async-save smoke test.

@@ -1176,16 +1176,18 @@ void TerminalWidget::paintEvent(QPaintEvent *event)
             const Cell &cell = rowCells.at(col);
             if (cell.width == 0)
                 continue;
-            QColor background = palette.terminalBackground;
-            if (cell.flags & Inverse)
-                background = resolveColor(cell.fg, true);
-            else if (cell.bg != DefaultColor)
-                background = resolveColor(cell.bg, false);
             const int width = qMax(1, static_cast<int>(cell.width));
-            if (background != palette.terminalBackground) {
+            if (cell.flags & Inverse) {
+                const QColor background = resolveColor(cell.fg, true);
+                if (background != palette.terminalBackground) {
+                    painter.fillRect(QRectF(m_paddingLeft + col * m_cellWidth, y,
+                                            width * m_cellWidth, m_cellHeight),
+                                     background);
+                }
+            } else if (cell.bg != DefaultColor) {
                 painter.fillRect(QRectF(m_paddingLeft + col * m_cellWidth, y,
                                         width * m_cellWidth, m_cellHeight),
-                                 background);
+                                 resolveColor(cell.bg, false));
             }
             if (col + width - 1 < cellCount && width == 2)
                 ++col;
@@ -1265,14 +1267,21 @@ void TerminalWidget::paintEvent(QPaintEvent *event)
             const int width = qMax(1, static_cast<int>(cell.width));
             QColor foreground = cell.fg == DefaultColor ? palette.terminalForeground
                                                         : resolveColor(cell.fg, true);
-            QColor background = cell.bg == DefaultColor ? palette.terminalBackground
-                                                        : resolveColor(cell.bg, false);
-            if (cell.flags & Inverse)
+            QColor background;
+            if (cell.flags & Inverse) {
+                background = cell.bg == DefaultColor ? palette.terminalBackground
+                                                     : resolveColor(cell.bg, false);
                 std::swap(foreground, background);
+            }
             if (cell.flags & Dim)
                 foreground = blended(foreground, 155);
-            if (cell.flags & Hidden)
+            if (cell.flags & Hidden) {
+                if (!(cell.flags & Inverse)) {
+                    background = cell.bg == DefaultColor ? palette.terminalBackground
+                                                         : resolveColor(cell.bg, false);
+                }
                 foreground = background;
+            }
 
             int style = 0;
             if (cell.flags & Bold)
