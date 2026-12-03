@@ -527,35 +527,36 @@ void TerminalWidget::rebuildSearchMatches()
 
     const Qt::CaseSensitivity sensitivity =
         m_searchCaseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const int needleLength = needle.size();
     const int total = m_screen.totalLines();
     for (int row = 0; row < total; ++row) {
         const QString text = m_screen.lineText(row);
-        if (text.isEmpty())
+        int offset = text.isEmpty() ? -1 : text.indexOf(needle, 0, sensitivity);
+        if (offset < 0)
             continue;
 
+        // Build the character-to-cell map only for rows that actually contain
+        // the query.  The previous implementation paid this cost for every row.
+        const QVector<Cell> &cells = m_screen.lineAt(row);
         QVector<int> cellForCharacter;
         cellForCharacter.reserve(text.size());
-        for (int col = 0; col < m_screen.columns(); ++col) {
-            const Cell &cell = m_screen.cellAt(row, col);
+        for (int col = 0; col < cells.size(); ++col) {
+            const Cell &cell = cells.at(col);
             if (cell.width == 0 || cell.ch == 0)
                 continue;
-            const QString glyph = QString::fromUcs4(&cell.ch, 1);
-            for (int character = 0; character < glyph.size(); ++character)
+            const int glyphLength = QChar::requiresSurrogates(cell.ch) ? 2 : 1;
+            for (int character = 0; character < glyphLength; ++character)
                 cellForCharacter.append(col);
         }
 
-        int offset = 0;
-        while (offset <= text.size() - needle.size()) {
-            const int index = text.indexOf(needle, offset, sensitivity);
-            if (index < 0)
-                break;
-            const int lastIndex = index + needle.size() - 1;
+        while (offset >= 0) {
+            const int lastIndex = offset + needleLength - 1;
             if (lastIndex < cellForCharacter.size()) {
-                const int startColumn = cellForCharacter.at(index);
+                const int startColumn = cellForCharacter.at(offset);
                 const int endColumn = cellForCharacter.at(lastIndex);
                 m_searchMatches.append({row, startColumn, endColumn - startColumn + 1});
             }
-            offset = index + qMax(1, needle.size());
+            offset = text.indexOf(needle, offset + qMax(1, needleLength), sensitivity);
         }
     }
 

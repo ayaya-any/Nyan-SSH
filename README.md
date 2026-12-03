@@ -231,6 +231,14 @@ python -m pip install paramiko
 | `nyan_sftp_worker_test` | SFTP 建目录、上传、下载、重命名、递归删除 |
 | `nyan_ui_integration` | 真实 `FilePanel` + `SftpWorker`：目录双击跳转、上传后刷新列表 |
 
+### 性能基线
+
+```powershell
+.\scripts\bench.ps1 -OpenSslRoot $env:OPENSSL_ROOT_DIR --mb 8 --chunk-kb 32 --frames 120
+```
+
+基准覆盖 ANSI 解析、终端 feed、全屏绘制、回滚区搜索和日志写入。当前基线记录见
+`docs/performance/2026-12-03-terminal-baseline.md`。
 也可以手动启动测试服务器：
 
 ```powershell

@@ -46,6 +46,19 @@ private slots:
         QCOMPARE(terminal.currentSearchResult(), -1);
         QVERIFY(!terminal.findNextSearchResult(false));
     }
+
+    void unicodeMatchesAcrossWideAndSurrogateCells()
+    {
+        TerminalWidget terminal;
+        terminal.resize(800, 480);
+        terminal.show();
+        terminal.feed(QStringLiteral("前缀 中文 alpha 中文 😀\r\n第二行 😀 结束\r\n").toUtf8());
+
+        terminal.setSearchQuery(QStringLiteral("中文"));
+        QCOMPARE(terminal.searchResultCount(), 2);
+        terminal.setSearchQuery(QStringLiteral("😀"));
+        QCOMPARE(terminal.searchResultCount(), 2);
+    }
 };
 
 QTEST_MAIN(TerminalSearchTests)

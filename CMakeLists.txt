@@ -237,6 +237,11 @@ if(NYAN_BUILD_TESTS)
     target_link_libraries(nyan_ssh_worker_test PRIVATE nyan_core)
     set_target_properties(nyan_ssh_worker_test PROPERTIES WIN32_EXECUTABLE OFF)
     nyan_copy_openssl_runtime(nyan_ssh_worker_test)
+
+    qt_add_executable(nyan_terminal_bench tests/bench/terminal_benchmark.cpp)
+    target_link_libraries(nyan_terminal_bench PRIVATE nyan_ui)
+    set_target_properties(nyan_terminal_bench PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_terminal_bench)
 endif()
 
 # ---- Install / packaging ----------------------------------------------------
