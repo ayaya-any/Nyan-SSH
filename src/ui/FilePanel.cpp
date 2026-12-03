@@ -365,7 +365,10 @@ void FilePanel::buildUi()
         showContextMenu(m_table->viewport()->mapToGlobal(position));
     });
     connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, this,
-            [this] { updateStatus(); });
+            [this] {
+                refreshSelection();
+                updateStatus();
+            });
 
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         if (m_table) {
@@ -465,6 +468,7 @@ void FilePanel::openSession(const SshConfig &config, const QString &expectedFing
     m_ready = false;
     if (m_model)
         m_model->setEntries(SftpEntryListPtr());
+        m_selectedRows.clear();
     destroyWorker();
     showLoading(QStringLiteral("正在建立 SFTP 会话…"));
     createWorker();
@@ -621,6 +625,7 @@ void FilePanel::handleOpenFailed(const QString &message)
     m_ready = false;
     if (m_model)
         m_model->setEntries(SftpEntryListPtr());
+        m_selectedRows.clear();
     showError(message);
     emit notify(message);
 }
@@ -630,7 +635,8 @@ void FilePanel::handleListing(const QString &path, SftpEntryListPtr entries)
     if (path != m_requestedPath)
         return;
     m_currentPath = path;
-    m_model->setEntries(std::move(entries));
+    m_model->setEntries(std::move(entries), true);
+    m_selectedRows.clear();
     m_loading = false;
     updatePathEditor();
     showContent();
@@ -718,7 +724,7 @@ void FilePanel::updateStatus()
     const int hidden = qMax(0, (m_model ? m_model->entryCount() : 0) - visible);
     int selected = 0;
     if (m_table && m_table->selectionModel())
-        selected = m_table->selectionModel()->selectedRows().size();
+        selected = m_selectedRows.size();
 
     QString text = QStringLiteral("%1 个项目").arg(visible);
     if (hidden > 0)
@@ -761,18 +767,23 @@ void FilePanel::toggleHidden(bool hidden)
     updateStatus();
 }
 
-QVector<int> FilePanel::selectedRows() const
+void FilePanel::refreshSelection()
 {
-    QVector<int> rows;
+    m_selectedRows.clear();
     if (!m_table || !m_table->selectionModel())
-        return rows;
+        return;
     const QModelIndexList indexes = m_table->selectionModel()->selectedRows();
-    rows.reserve(indexes.size());
+    m_selectedRows.reserve(indexes.size());
     for (const QModelIndex &index : indexes)
-        rows.append(index.row());
-    std::sort(rows.begin(), rows.end());
-    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
-    return rows;
+        m_selectedRows.append(index.row());
+    std::sort(m_selectedRows.begin(), m_selectedRows.end());
+    m_selectedRows.erase(std::unique(m_selectedRows.begin(), m_selectedRows.end()),
+                         m_selectedRows.end());
+}
+
+const QVector<int> &FilePanel::selectedRows() const
+{
+    return m_selectedRows;
 }
 
 QVector<SftpEntry> FilePanel::selectedEntries() const

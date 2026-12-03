@@ -21,8 +21,8 @@ public:
 
     explicit RemoteFileModel(QObject *parent = nullptr);
 
-    void setEntries(QVector<SftpEntry> entries);
-    void setEntries(SftpEntryListPtr entries);
+    void setEntries(QVector<SftpEntry> entries, bool alreadySorted = false);
+    void setEntries(SftpEntryListPtr entries, bool alreadySorted = false);
     void setShowHidden(bool show);
     int entryCount() const;
     SftpEntry entryAt(int row) const;
@@ -50,8 +50,11 @@ private:
 
     SftpEntryListPtr m_entries;
     QVector<int> m_visibleRows;
+    QVector<quint32> m_permissionKeys;
+    QVector<QString> m_nameKeys;
     mutable QHash<int, DisplayCache> m_displayCache;
     mutable QHash<QString, QIcon> m_iconCache;
+    bool m_entriesSorted = false;
     bool m_showHidden = false;
     int m_sortColumn = NameColumn;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;

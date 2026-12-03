@@ -69,6 +69,40 @@ bool profileNewer(const SessionProfile &a, const SessionProfile &b)
     return at > bt;
 }
 
+quint64 profilesFingerprint(const QVector<SessionProfile> &profiles)
+{
+    quint64 hash = 1469598103934665603ull;
+    const auto mixString = [&hash](const QString &value) {
+        hash ^= qHash(value);
+        hash *= 1099511628211ull;
+    };
+    for (const SessionProfile &profile : profiles) {
+        mixString(profile.id);
+        mixString(profile.name);
+        mixString(profile.host);
+        mixString(profile.username);
+        mixString(profile.privateKeyPath);
+        mixString(profile.color);
+        hash ^= static_cast<quint64>(profile.port);
+        hash *= 1099511628211ull;
+        hash ^= static_cast<quint64>(profile.auth);
+        hash *= 1099511628211ull;
+        hash ^= profile.autoLogin ? 1ull : 0ull;
+        hash *= 1099511628211ull;
+        hash ^= profile.rememberPassword ? 1ull : 0ull;
+        hash *= 1099511628211ull;
+        hash ^= profile.lastUsedAt.isValid()
+                    ? static_cast<quint64>(profile.lastUsedAt.toMSecsSinceEpoch())
+                    : 0ull;
+        hash *= 1099511628211ull;
+        hash ^= profile.createdAt.isValid()
+                    ? static_cast<quint64>(profile.createdAt.toMSecsSinceEpoch())
+                    : 0ull;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
 class SessionCard : public MCard {
 public:
     SessionCard(const SessionProfile &profile, QWidget *parent = nullptr)

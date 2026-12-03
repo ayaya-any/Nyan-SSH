@@ -101,7 +101,7 @@ private:
     void handleListingFailed(const QString &path, const QString &message);
     void handleOperation(const QString &operation, const QString &path, bool ok, const QString &message);
 
-    QVector<int> selectedRows() const;
+    const QVector<int> &selectedRows() const;
     QVector<SftpEntry> selectedEntries() const;
     SftpEntry entryAtRow(int row) const;
     void openEntry(const SftpEntry &entry);
@@ -114,6 +114,7 @@ private:
     void copySelectedPaths();
     void showContextMenu(const QPoint &globalPosition);
     void toggleHidden(bool hidden);
+    void refreshSelection();
 
     int addTransfer(bool download, const QString &remotePath, const QString &localPath,
                     const QString &displayName, qint64 total, bool openWhenDone);
@@ -161,6 +162,7 @@ private:
     MIconButton *m_clearTransfers = nullptr;
 
     QVector<TransferJob> m_transfers;
+    QVector<int> m_selectedRows;
     int m_nextTransferId = 1;
     int m_activeTransferId = -1;
 };

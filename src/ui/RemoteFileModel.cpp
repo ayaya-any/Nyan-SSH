@@ -2,6 +2,7 @@
 
 #include "ui/Icons.h"
 #include "ui/Theme.h"
+#include <libssh2_sftp.h>
 
 #include <QSet>
 #include <QStringList>
@@ -36,6 +37,20 @@ const QSet<QString> &textSuffixes()
     };
     return suffixes;
 }
+
+quint32 permissionSortKey(const SftpEntry &entry)
+{
+    quint32 key = entry.isDirectory ? 1u : (entry.isSymlink ? 2u : 0u);
+    static constexpr quint32 masks[] = {
+        LIBSSH2_SFTP_S_IRUSR, LIBSSH2_SFTP_S_IWUSR, LIBSSH2_SFTP_S_IXUSR,
+        LIBSSH2_SFTP_S_IRGRP, LIBSSH2_SFTP_S_IWGRP, LIBSSH2_SFTP_S_IXGRP,
+        LIBSSH2_SFTP_S_IROTH, LIBSSH2_SFTP_S_IWOTH, LIBSSH2_SFTP_S_IXOTH,
+    };
+    for (quint32 mask : masks)
+        key = (key << 1) | ((entry.mode & mask) ? 1u : 0u);
+    return key;
+}
+
 
 } // namespace
 
@@ -80,16 +95,17 @@ void RemoteFileModel::fillDisplayCache(DisplayCache &cache, const SftpEntry &ent
     cache.initialized = true;
 }
 
-void RemoteFileModel::setEntries(QVector<SftpEntry> entries)
+void RemoteFileModel::setEntries(QVector<SftpEntry> entries, bool alreadySorted)
 {
     QSharedPointer<SftpEntryList> owned =
         QSharedPointer<SftpEntryList>::create(std::move(entries));
-    setEntries(SftpEntryListPtr(owned));
+    setEntries(SftpEntryListPtr(owned), alreadySorted);
 }
 
-void RemoteFileModel::setEntries(SftpEntryListPtr entries)
+void RemoteFileModel::setEntries(SftpEntryListPtr entries, bool alreadySorted)
 {
     m_entries = std::move(entries);
+    m_entriesSorted = alreadySorted;
     m_displayCache.clear();
     m_iconCache.clear();
     rebuild();
@@ -231,14 +247,23 @@ void RemoteFileModel::rebuild()
         return;
     }
     m_visibleRows.reserve(m_entries->size());
+    m_permissionKeys.resize(m_entries->size());
+    m_nameKeys.clear();
+    if (m_sortColumn == PermissionColumn) {
+        m_nameKeys.resize(m_entries->size());
+        for (int index = 0; index < m_entries->size(); ++index)
+            m_nameKeys[index] = m_entries->at(index).name.toCaseFolded();
+    }
     for (int index = 0; index < m_entries->size(); ++index) {
+        m_permissionKeys[index] = permissionSortKey(m_entries->at(index));
         const SftpEntry &entry = m_entries->at(index);
         if (!m_showHidden && entry.name.startsWith(QLatin1Char('.')))
             continue;
         m_visibleRows.append(index);
     }
 
-    std::sort(m_visibleRows.begin(), m_visibleRows.end(), [this](int left, int right) {
+    if (!m_entriesSorted || m_sortColumn != NameColumn || m_sortOrder != Qt::AscendingOrder) {
+        std::sort(m_visibleRows.begin(), m_visibleRows.end(), [this](int left, int right) {
         const SftpEntry &a = m_entries->at(left);
         const SftpEntry &b = m_entries->at(right);
         if (a.isDirectory != b.isDirectory)
@@ -252,17 +277,24 @@ void RemoteFileModel::rebuild()
             comparison = a.modified < b.modified ? -1 : (a.modified > b.modified ? 1 : 0);
             break;
         case PermissionColumn:
-            comparison = QString::compare(a.permissionText(), b.permissionText());
+            comparison = m_permissionKeys.at(left) < m_permissionKeys.at(right)
+                             ? -1
+                             : (m_permissionKeys.at(left) > m_permissionKeys.at(right) ? 1 : 0);
             break;
         case NameColumn:
         default:
             comparison = QString::compare(a.name, b.name, Qt::CaseInsensitive);
             break;
         }
-        if (comparison == 0)
-            comparison = QString::compare(a.name, b.name, Qt::CaseInsensitive);
+        if (comparison == 0) {
+            if (m_sortColumn == PermissionColumn && m_nameKeys.size() == m_entries->size())
+                comparison = QString::compare(m_nameKeys.at(left), m_nameKeys.at(right));
+            else
+                comparison = QString::compare(a.name, b.name, Qt::CaseInsensitive);
+        }
         return m_sortOrder == Qt::AscendingOrder ? comparison < 0 : comparison > 0;
-    });
+        });
+    }
     endResetModel();
 }
 

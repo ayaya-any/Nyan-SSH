@@ -59,6 +59,10 @@ void runCase(int count)
     const double sortMs = timer.nsecsElapsed() / 1.0e6;
 
     timer.restart();
+    model.sort(RemoteFileModel::PermissionColumn, Qt::AscendingOrder);
+    const double permissionSortMs = timer.nsecsElapsed() / 1.0e6;
+
+    timer.restart();
     model.setShowHidden(true);
     const double hiddenMs = timer.nsecsElapsed() / 1.0e6;
 
@@ -72,11 +76,25 @@ void runCase(int count)
     }
     const double dataMs = timer.nsecsElapsed() / 1.0e6;
 
-    out() << QStringLiteral("%1 entries: load=%2 ms, sort=%3 ms, show-hidden=%4 ms, "
-                            "2000 data calls=%5 ms (checksum=%6)\n")
+    QVector<SftpEntry> preSorted = entries;
+    std::sort(preSorted.begin(), preSorted.end(), [](const SftpEntry &a, const SftpEntry &b) {
+        if (a.isDirectory != b.isDirectory)
+            return a.isDirectory;
+        return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
+    });
+    RemoteFileModel sortedModel;
+    timer.restart();
+    sortedModel.setEntries(preSorted, true);
+    const double preSortedLoadMs = timer.nsecsElapsed() / 1.0e6;
+
+    out() << QStringLiteral("%1 entries: load=%2 ms, pre-sorted load=%3 ms, sort=%4 ms, "
+                            "permission sort=%5 ms, show-hidden=%6 ms, "
+                            "2000 data calls=%7 ms (checksum=%8)\n")
                  .arg(count)
                  .arg(loadMs, 0, 'f', 2)
+                 .arg(preSortedLoadMs, 0, 'f', 2)
                  .arg(sortMs, 0, 'f', 2)
+                 .arg(permissionSortMs, 0, 'f', 2)
                  .arg(hiddenMs, 0, 'f', 2)
                  .arg(dataMs, 0, 'f', 2)
                  .arg(checksum);

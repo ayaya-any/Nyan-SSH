@@ -232,6 +232,11 @@ if(NYAN_BUILD_TESTS)
     set_target_properties(nyan_file_model_bench PROPERTIES WIN32_EXECUTABLE OFF)
     nyan_copy_openssl_runtime(nyan_file_model_bench)
 
+    qt_add_executable(nyan_sidebar_bench tests/bench/sidebar_benchmark.cpp)
+    target_link_libraries(nyan_sidebar_bench PRIVATE nyan_ui)
+    set_target_properties(nyan_sidebar_bench PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_sidebar_bench)
+
     qt_add_executable(nyan_remote_file_model_test tests/remote_file_model_test.cpp)
     target_link_libraries(nyan_remote_file_model_test PRIVATE nyan_ui Qt6::Test)
     set_target_properties(nyan_remote_file_model_test PROPERTIES WIN32_EXECUTABLE OFF)

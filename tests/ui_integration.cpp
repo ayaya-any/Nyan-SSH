@@ -146,6 +146,16 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    table->selectAll();
+    QCoreApplication::processEvents();
+    if (table->selectionModel()->selectedRows().size() != table->model()->rowCount()) {
+        out << "FAIL: select all did not select every row\n";
+        return 1;
+    }
+    table->clearSelection();
+    QCoreApplication::processEvents();
+    out << "selection ok\n";
+
     // Navigate into projects by double clicking the row.
     int projectsRow = -1;
     for (int row = 0; row < table->model()->rowCount(); ++row) {

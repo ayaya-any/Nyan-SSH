@@ -21,13 +21,14 @@
 #  include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <utility>
 
 namespace nyan {
 namespace {
 
 constexpr int kTransferBufferSize = 128 * 1024;
-constexpr int kSocketWaitMs = 100;
+constexpr int kSocketWaitMs = 25;
 
 QDateTime fromEpoch(unsigned long seconds)
 {

@@ -43,6 +43,8 @@ private:
     void applyFilter();
 
     QHash<QString, QWidget *> m_cards;
+    quint64 m_profilesFingerprint = 0;
+    bool m_profilesFingerprintValid = false;
     QHash<QString, QString> m_cardSignatures;
 
     QVector<SessionProfile> m_profiles;

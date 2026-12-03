@@ -64,6 +64,41 @@ private slots:
         QCOMPARE(model.rowCount(), 5);
     }
 
+    void sortsByPermissionKey()
+    {
+        RemoteFileModel model;
+        QVector<SftpEntry> values = {
+            entry(QStringLiteral("symlink"), false, true),
+            entry(QStringLiteral("readme"), false, false),
+            entry(QStringLiteral("dir"), true, false),
+            entry(QStringLiteral("private"), false, false),
+        };
+        values[0].mode = 0777;
+        values[1].mode = 0644;
+        values[2].mode = 0755;
+        values[3].mode = 0600;
+        model.setEntries(values);
+        model.sort(RemoteFileModel::PermissionColumn, Qt::AscendingOrder);
+        QCOMPARE(model.entryAt(0).name, QStringLiteral("dir"));
+        QCOMPARE(model.entryAt(1).name, QStringLiteral("private"));
+        QCOMPARE(model.entryAt(2).name, QStringLiteral("readme"));
+        QCOMPARE(model.entryAt(3).name, QStringLiteral("symlink"));
+    }
+
+    void trustsAlreadySortedListing()
+    {
+        RemoteFileModel model;
+        QVector<SftpEntry> values = {
+            entry(QStringLiteral("dir"), true),
+            entry(QStringLiteral("alpha.txt")),
+            entry(QStringLiteral("beta.txt")),
+        };
+        model.setEntries(values, true);
+        QCOMPARE(model.entryAt(0).name, QStringLiteral("dir"));
+        QCOMPARE(model.entryAt(1).name, QStringLiteral("alpha.txt"));
+        QCOMPARE(model.entryAt(2).name, QStringLiteral("beta.txt"));
+    }
+
     void sortsByCachedColumns()
     {
         RemoteFileModel model;

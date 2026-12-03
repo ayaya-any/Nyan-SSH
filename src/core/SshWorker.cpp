@@ -70,6 +70,8 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
     QByteArray pending;
     int pendingOffset = 0;
     QString disconnectReason = QStringLiteral("连接已关闭");
+    QByteArray received;
+    received.reserve(512 * 1024);
 
     while (!m_stop.load(std::memory_order_relaxed)) {
         bool didWork = false;
@@ -105,8 +107,7 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
 
         char buffer[32768];
         ssize_t read = 0;
-        QByteArray received;
-        received.reserve(sizeof(buffer) * 16);
+        received.clear();
         while ((read = libssh2_channel_read_ex(channel, 0, buffer, sizeof(buffer))) > 0) {
             received.append(buffer, static_cast<int>(read));
             if (received.size() >= 512 * 1024)

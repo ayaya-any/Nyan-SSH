@@ -41,14 +41,6 @@ QString firstCommandWord(const QString &commandLine)
     return {};
 }
 
-struct Candidate {
-    QString command;
-    CommandSuggestionSource source = CommandSuggestionSource::BuiltIn;
-    int matchRank = 0;
-    int usageCount = 0;
-    quint64 lastUsedOrder = 0;
-};
-
 } // namespace
 
 void CommandCompletionModel::setBuiltInCommands(const QStringList &commands)
@@ -60,6 +52,28 @@ void CommandCompletionModel::setBuiltInCommands(const QStringList &commands)
             m_builtInCommands.append(trimmed);
     }
     m_builtInCommands.removeDuplicates();
+    rebuildCandidates();
+}
+
+void CommandCompletionModel::rebuildCandidates()
+{
+    QHash<QString, Candidate> candidates;
+    candidates.reserve(m_builtInCommands.size() + m_history.size());
+    for (const QString &command : m_builtInCommands) {
+        Candidate candidate;
+        candidate.command = command;
+        candidate.source = CommandSuggestionSource::BuiltIn;
+        candidates.insert(command.toCaseFolded(), candidate);
+    }
+    for (auto it = m_history.cbegin(); it != m_history.cend(); ++it) {
+        Candidate candidate;
+        candidate.command = it->command;
+        candidate.source = CommandSuggestionSource::History;
+        candidate.usageCount = it->usageCount;
+        candidate.lastUsedOrder = it->lastUsedOrder;
+        candidates.insert(it.key(), candidate);
+    }
+    m_candidates = candidates.values();
 }
 
 void CommandCompletionModel::recordCommand(const QString &commandLine)
@@ -85,10 +99,11 @@ void CommandCompletionModel::recordCommand(const QString &commandLine)
         entry.usageCount = 1;
         entry.lastUsedOrder = m_nextOrder++;
         m_history.insert(key, entry);
-        return;
+    } else {
+        it->usageCount += 1;
+        it->lastUsedOrder = m_nextOrder++;
     }
-    it->usageCount += 1;
-    it->lastUsedOrder = m_nextOrder++;
+    rebuildCandidates();
 }
 
 QVector<CommandSuggestion> CommandCompletionModel::suggest(const QString &prefix, int limit) const
@@ -97,32 +112,9 @@ QVector<CommandSuggestion> CommandCompletionModel::suggest(const QString &prefix
         return {};
 
     const QString needle = prefix.trimmed();
-    QHash<QString, Candidate> candidates;
-    candidates.reserve(m_builtInCommands.size() + m_history.size());
-    const auto insertBuiltIn = [&candidates](const QString &command) {
-        const QString key = command.toCaseFolded();
-        if (candidates.contains(key))
-            return;
-        Candidate candidate;
-        candidate.command = command;
-        candidate.source = CommandSuggestionSource::BuiltIn;
-        candidates.insert(key, candidate);
-    };
-
-    for (const QString &command : m_builtInCommands)
-        insertBuiltIn(command);
-    for (auto it = m_history.cbegin(); it != m_history.cend(); ++it) {
-        Candidate candidate;
-        candidate.command = it->command;
-        candidate.source = CommandSuggestionSource::History;
-        candidate.usageCount = it->usageCount;
-        candidate.lastUsedOrder = it->lastUsedOrder;
-        candidates.insert(it.key(), candidate);
-    }
-
     QVector<Candidate> matched;
-    matched.reserve(candidates.size());
-    for (const Candidate &candidate : std::as_const(candidates)) {
+    matched.reserve(m_candidates.size());
+    for (const Candidate &candidate : m_candidates) {
         int matchRank = -1;
         if (candidate.command.startsWith(needle, Qt::CaseInsensitive)) {
             matchRank = 0;
@@ -136,7 +128,7 @@ QVector<CommandSuggestion> CommandCompletionModel::suggest(const QString &prefix
         matched.append(copy);
     }
 
-    std::sort(matched.begin(), matched.end(), [](const Candidate &left, const Candidate &right) {
+    const auto better = [](const Candidate &left, const Candidate &right) {
         if (left.matchRank != right.matchRank)
             return left.matchRank < right.matchRank;
         if (left.source != right.source)
@@ -148,11 +140,17 @@ QVector<CommandSuggestion> CommandCompletionModel::suggest(const QString &prefix
         if (left.command.size() != right.command.size())
             return left.command.size() < right.command.size();
         return QString::compare(left.command, right.command, Qt::CaseInsensitive) < 0;
-    });
+    };
+    const int count = qMin(limit, matched.size());
+    if (count < matched.size()) {
+        std::partial_sort(matched.begin(), matched.begin() + count, matched.end(), better);
+    } else {
+        std::sort(matched.begin(), matched.end(), better);
+    }
 
     QVector<CommandSuggestion> result;
-    result.reserve(qMin(limit, matched.size()));
-    for (int index = 0; index < matched.size() && index < limit; ++index) {
+    result.reserve(count);
+    for (int index = 0; index < count; ++index) {
         const Candidate &candidate = matched.at(index);
         result.append({candidate.command, candidate.source, candidate.usageCount});
     }
@@ -163,6 +161,7 @@ void CommandCompletionModel::clearHistory()
 {
     m_history.clear();
     m_nextOrder = 1;
+    rebuildCandidates();
 }
 
 } // namespace nyan::term

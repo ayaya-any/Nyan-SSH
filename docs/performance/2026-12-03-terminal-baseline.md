@@ -192,3 +192,53 @@ Command: `.\scripts\file-model-bench.ps1 -SkipBuild --entries 10000`
 2. Terminal feed remains sensitive to system load and dirty-row bookkeeping; a compact dirty bitmap could be evaluated next.
 3. SFTP upload rates are noisy between runs; buffer sizing should be re-evaluated with larger sample counts.
 4. AppData log-path measurements should be repeated in an unrestricted environment.
+
+## 2026-12-03 Post-Audit Follow-up
+
+Clean Release rebuild, three terminal runs. Terminal table uses medians.
+
+| Metric | Final |
+| --- | ---: |
+| ANSI parser feed | 103.06 MiB/s |
+| TerminalWidget feed | 95.26 MiB/s |
+| Full-screen paint | 4.43 ms avg / 5.11 ms p95 |
+| Search cold scan | 6.26 ms |
+| Search warm, 10% matching rows | 1.06 ms |
+| Search warm, all rows | 1.49 ms |
+| Search-active paint | 4.64 ms |
+| 1 MiB streaming feed+paint | 15.26 ms / 1 paint |
+| Log buffered write (workspace temp) | 2.87 ms / 8 MiB |
+| SFTP 64 KiB upload/download | 67.91 / 201.61 MiB/s |
+| SFTP 128 KiB upload/download | 82.49 / 249.24 MiB/s |
+| SFTP 256 KiB upload/download | 128.13 / 251.61 MiB/s |
+
+### Post-audit optimizations
+
+1. Remote file permission sorting uses precomputed permission keys and cached case-folded name ties instead of rebuilding permission strings in the comparator.
+2. The SSH worker reuses one 512 KiB receive buffer instead of allocating it on every loop iteration.
+3. Sidebar refresh has a profile fingerprint fast path. With 1,000 profiles, an unchanged refresh takes about 2.1 ms instead of rebuilding the full profile list.
+4. FilePanel caches the selected row set on `selectionChanged`, so status and actions do not repeatedly allocate and sort the selection.
+5. SFTP socket waits are shortened from 100 ms to 25 ms for better cancellation responsiveness.
+6. Command completion keeps a rebuilt candidate cache and uses `partial_sort` for the requested result limit instead of rebuilding a candidate hash on each keystroke.
+7. The SFTP worker sorts directory entries once on its own thread; `RemoteFileModel` trusts that order for default name sorting. The 50k pre-sorted model load is about 1.2 ms.
+
+### File model and sidebar benchmarks
+
+Command: `.scriptsile-model-bench.ps1 -SkipBuild --entries 10000`
+
+| Entries | Load | Pre-sorted load | Name sort | Permission sort |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 6.33 ms | 0.11 ms | 0.51 ms | 1.37 ms |
+| 50,000 | 39.54 ms | 1.20 ms | 3.11 ms | 7.54 ms |
+
+Command: `.scriptssidebar-bench.ps1 -SkipBuild --profiles 1000`
+
+| Profiles | First build | Unchanged refresh | One profile changed |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 226.23 ms | 2.29 ms | 6.95 ms |
+
+### Remaining candidates
+
+1. The first creation of 1,000 sidebar cards still takes about 226 ms; lazy/virtualized session cards would be the next major UI improvement.
+2. 256 KiB SFTP transfers were fastest in the latest sample, but rates remain noisy; re-evaluate the default buffer with more samples.
+3. AppData log-path measurements still require an unrestricted environment.

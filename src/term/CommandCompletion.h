@@ -42,8 +42,19 @@ private:
         quint64 lastUsedOrder = 0;
     };
 
+    struct Candidate {
+        QString command;
+        CommandSuggestionSource source = CommandSuggestionSource::BuiltIn;
+        int matchRank = 0;
+        int usageCount = 0;
+        quint64 lastUsedOrder = 0;
+    };
+
+    void rebuildCandidates();
+
     QStringList m_builtInCommands;
     QHash<QString, HistoryEntry> m_history;
+    QVector<Candidate> m_candidates;
     quint64 m_nextOrder = 1;
 };
 

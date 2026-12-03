@@ -251,7 +251,13 @@ SFTP 大文件缓冲基准：
 .\scripts\file-model-bench.ps1 -SkipBuild --entries 10000
 ```
 
-基准覆盖 ANSI 解析、终端 feed、全屏绘制、回滚区搜索、脏行绘制、日志写入、SFTP 64/128/256 KiB 缓冲以及大目录文件模型。当前基线记录见
+侧栏刷新基准：
+
+```powershell
+.\scripts\sidebar-bench.ps1 -SkipBuild --profiles 1000
+```
+
+基准覆盖 ANSI 解析、终端 feed、全屏绘制、回滚区搜索、脏行绘制、日志写入、SFTP 64/128/256 KiB 缓冲、大目录文件模型以及侧栏批量刷新。当前基线记录见
 `docs/performance/2026-12-03-terminal-baseline.md`。
 也可以手动启动测试服务器：
 
