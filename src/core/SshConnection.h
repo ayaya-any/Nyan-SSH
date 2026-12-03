@@ -45,6 +45,8 @@ public:
     bool isConnected() const { return m_session != nullptr; }
     LIBSSH2_SESSION *session() const { return m_session; }
     LIBSSH2_CHANNEL *channel() const { return m_channel; }
+    qintptr socketDescriptor() const { return m_socket; }
+    void setBlocking(bool blocking);
 
     const HostKeyInfo &hostKeyInfo() const { return m_hostKey; }
     QStringList allowedAuthMethods() const { return m_allowedAuthMethods; }

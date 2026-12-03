@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/SshConnection.h"
+#include "core/SocketWakeup.h"
 
 #include <QMutex>
 #include <QObject>
@@ -55,9 +56,8 @@ private:
     void setState(SshState state, const QString &detail);
 
     SshConnection m_connection;
+    SocketWakeup m_wakeup;
     std::atomic<bool> m_stop{false};
-    QMutex m_wakeMutex;
-    QWaitCondition m_wakeCondition;
     QMutex m_writeMutex;
     QByteArray m_pendingWrite;
     std::atomic<int> m_pendingCols{0};

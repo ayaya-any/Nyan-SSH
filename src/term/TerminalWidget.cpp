@@ -25,6 +25,8 @@
 #include <cmath>
 
 namespace nyan::term {
+
+
 namespace {
 
 constexpr int kBlinkIntervalMs = 530;
@@ -245,7 +247,16 @@ TerminalWidget::TerminalWidget(QWidget *parent)
     m_renderTimer = new QTimer(this);
     m_renderTimer->setSingleShot(true);
     m_renderTimer->setInterval(16);
-    connect(m_renderTimer, &QTimer::timeout, this, qOverload<>(&QWidget::update));
+    connect(m_renderTimer, &QTimer::timeout, this, [this] {
+        const bool full = m_pendingRenderFull;
+        const QRegion region = m_pendingRenderRegion;
+        m_pendingRenderFull = false;
+        m_pendingRenderRegion = QRegion();
+        if (full || region.isEmpty())
+            update();
+        else
+            update(region);
+    });
 
     m_completionModel.setBuiltInCommands(defaultCompletionCommands());
     m_completionPopup = new QListWidget(this);
@@ -309,7 +320,14 @@ void TerminalWidget::recomputeGrid()
         return;
 
     m_screen.resize(columns, rows);
-    m_searchCacheDirty = true;
+    const TerminalScreen::RowChanges changes = m_screen.takeRowChanges();
+    if (!m_searchQuery.isEmpty()) {
+        updateSearchCache(changes);
+    } else {
+        m_searchCacheDirty = true;
+        m_searchLineCache.clear();
+        m_searchColumnCache.clear();
+    }
     m_scrollOffset = qBound(0, m_scrollOffset, m_screen.scrollbackLines());
     emit sizeChanged(columns, rows);
     update();
@@ -321,8 +339,13 @@ void TerminalWidget::feed(const QByteArray &data)
         return;
 
     const int previousTotal = m_screen.totalLines();
+    const int previousCursorRow = m_screen.absoluteRow(m_screen.cursorRow());
     m_screen.feed(data);
-    m_searchCacheDirty = true;
+    const TerminalScreen::RowChanges changes = m_screen.takeRowChanges();
+    if (!m_searchQuery.isEmpty())
+        updateSearchCache(changes);
+    else
+        m_searchCacheDirty = true;
 
     QString title;
     if (m_screen.takeTitleChanged(&title)) {
@@ -344,7 +367,32 @@ void TerminalWidget::feed(const QByteArray &data)
     if (!m_searchQuery.isEmpty())
         scheduleSearchRefresh();
     scheduleCompletionRefresh();
-    scheduleRender();
+
+    if (changes.all || m_scrollOffset > 0 || m_screen.isAltScreen()
+        || !m_searchQuery.isEmpty()) {
+        scheduleRender();
+        return;
+    }
+
+    const int top = m_screen.screenTop() - m_scrollOffset;
+    const int rows = m_screen.rows();
+    QRegion region;
+    const auto addRow = [&](int absoluteRow) {
+        if (absoluteRow < top || absoluteRow >= top + rows)
+            return;
+        region += QRect(m_paddingLeft, m_paddingTop + (absoluteRow - top) * m_cellHeight,
+                        m_screen.columns() * m_cellWidth, m_cellHeight);
+    };
+    for (int row : changes.rows)
+        addRow(row);
+    addRow(previousCursorRow);
+    addRow(m_screen.absoluteRow(m_screen.cursorRow()));
+    if (previousTotal != m_screen.totalLines())
+        region += QRect(width() - 8, m_paddingTop, 8, rows * m_cellHeight);
+    if (region.isEmpty())
+        scheduleRender();
+    else
+        scheduleRender(region);
 }
 
 void TerminalWidget::setFontFamily(const QString &family)
@@ -373,7 +421,14 @@ void TerminalWidget::setFontSize(int pointSize)
 void TerminalWidget::setScrollbackLimit(int lines)
 {
     m_screen.setMaxScrollback(lines);
-    m_searchCacheDirty = true;
+    if (!m_searchQuery.isEmpty()) {
+        updateSearchCache(m_screen.takeRowChanges());
+    } else {
+        m_screen.takeRowChanges();
+        m_searchCacheDirty = true;
+        m_searchLineCache.clear();
+        m_searchColumnCache.clear();
+    }
     m_scrollOffset = qBound(0, m_scrollOffset, m_screen.scrollbackLines());
     update();
 }
@@ -386,6 +441,7 @@ void TerminalWidget::setCopyOnSelect(bool enabled)
 void TerminalWidget::resetScreen()
 {
     m_screen.reset();
+    m_screen.takeRowChanges();
     m_searchCacheDirty = true;
     m_searchLineCache.clear();
     m_searchColumnCache.clear();
@@ -470,7 +526,12 @@ void TerminalWidget::selectAll()
 void TerminalWidget::clearScrollback()
 {
     m_screen.clearScrollback();
-    m_searchCacheDirty = true;
+    if (!m_searchQuery.isEmpty()) {
+        updateSearchCache(m_screen.takeRowChanges());
+    } else {
+        m_screen.takeRowChanges();
+        m_searchCacheDirty = true;
+    }
     m_scrollOffset = 0;
     if (!m_searchQuery.isEmpty())
         rebuildSearchMatches();
@@ -520,10 +581,26 @@ void TerminalWidget::clearSearch()
 
 void TerminalWidget::scheduleRender()
 {
+    m_pendingRenderFull = true;
     if (!m_renderTimer) {
         update();
         return;
     }
+    if (!m_renderTimer->isActive())
+        m_renderTimer->start();
+}
+
+void TerminalWidget::scheduleRender(const QRegion &region)
+{
+    if (region.isEmpty()) {
+        scheduleRender();
+        return;
+    }
+    if (!m_renderTimer) {
+        update(region);
+        return;
+    }
+    m_pendingRenderRegion += region;
     if (!m_renderTimer->isActive())
         m_renderTimer->start();
 }
@@ -536,6 +613,54 @@ void TerminalWidget::scheduleSearchRefresh()
     // scrollback scan, so a busy session cannot trigger a scan every 120 ms.
     m_searchRefreshTimer->start(200);
 }
+
+void TerminalWidget::ensureSearchCache()
+{
+    const int total = m_screen.totalLines();
+    if (!m_searchCacheDirty && m_searchLineCache.size() == total
+        && m_searchColumnCache.size() == total)
+        return;
+    m_searchLineCache.resize(total);
+    for (int row = 0; row < total; ++row)
+        m_searchLineCache[row] = m_screen.lineText(row);
+    m_searchColumnCache.clear();
+    m_searchColumnCache.resize(total);
+    m_searchCacheDirty = false;
+}
+
+void TerminalWidget::updateSearchCache(const TerminalScreen::RowChanges &changes)
+{
+    const int total = m_screen.totalLines();
+    const bool trimInvalid = changes.trimmedPrefix > m_searchLineCache.size()
+                           || changes.trimmedPrefix > m_searchColumnCache.size();
+    if (changes.all || trimInvalid || m_searchLineCache.size() > total
+        || m_searchColumnCache.size() > total) {
+        m_searchCacheDirty = true;
+        ensureSearchCache();
+        return;
+    }
+
+    for (int index = 0; index < changes.trimmedPrefix; ++index) {
+        m_searchLineCache.pop_front();
+        m_searchColumnCache.pop_front();
+    }
+
+    while (m_searchLineCache.size() < total) {
+        const int row = static_cast<int>(m_searchLineCache.size());
+        m_searchLineCache.push_back(m_screen.lineText(row));
+    }
+    if (m_searchColumnCache.size() < total)
+        m_searchColumnCache.resize(total);
+
+    for (int row : changes.rows) {
+        if (row < 0 || row >= total)
+            continue;
+        m_searchLineCache[row] = m_screen.lineText(row);
+        m_searchColumnCache[row].clear();
+    }
+    m_searchCacheDirty = false;
+}
+
 
 void TerminalWidget::rebuildSearchMatches()
 {
@@ -559,14 +684,7 @@ void TerminalWidget::rebuildSearchMatches()
         m_searchCaseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
     const int needleLength = needle.size();
     const int total = m_screen.totalLines();
-    if (m_searchCacheDirty || m_searchLineCache.size() != total) {
-        m_searchLineCache.resize(total);
-        for (int row = 0; row < total; ++row)
-            m_searchLineCache[row] = m_screen.lineText(row);
-        m_searchColumnCache.clear();
-        m_searchColumnCache.resize(total);
-        m_searchCacheDirty = false;
-    }
+    ensureSearchCache();
     for (int row = 0; row < total; ++row) {
         const QString &text = m_searchLineCache.at(row);
         int offset = text.isEmpty() ? -1 : text.indexOf(needle, 0, sensitivity);
@@ -1084,11 +1202,13 @@ void TerminalWidget::paintEvent(QPaintEvent *event)
             }
         }
 
-        for (int matchIndex = 0; matchIndex < m_searchMatches.size(); ++matchIndex) {
-            const SearchMatch &match = m_searchMatches.at(matchIndex);
-            if (match.row != absoluteRow)
-                continue;
-            const bool current = matchIndex == m_searchCurrent;
+        const auto firstMatch = std::lower_bound(
+            m_searchMatches.cbegin(), m_searchMatches.cend(), absoluteRow,
+            [](const SearchMatch &match, int row) { return match.row < row; });
+        for (auto matchIt = firstMatch;
+             matchIt != m_searchMatches.cend() && matchIt->row == absoluteRow; ++matchIt) {
+            const SearchMatch &match = *matchIt;
+            const bool current = (matchIt - m_searchMatches.cbegin()) == m_searchCurrent;
             const QColor color = current ? palette.warning : palette.terminalSelection;
             const QRectF matchRect(m_paddingLeft + match.startColumn * m_cellWidth, y,
                                    match.columnCount * m_cellWidth, m_cellHeight);

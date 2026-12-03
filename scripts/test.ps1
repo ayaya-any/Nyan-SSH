@@ -99,6 +99,8 @@ try {
         '--fallback', '--port', "$Port")
     Invoke-Test 'sftp worker' (Join-Path $buildDir 'nyan_sftp_worker_test.exe') @(
         '--fingerprint', $fingerprint)
+    Invoke-Test 'remote file model' (Join-Path $buildDir 'nyan_remote_file_model_test.exe') @()
+    Invoke-Test 'sidebar reuse' (Join-Path $buildDir 'nyan_sidebar_test.exe') @()
     Invoke-Test 'file panel integration' (Join-Path $buildDir 'nyan_ui_integration.exe') @(
         '--fingerprint', $fingerprint)
 } finally {

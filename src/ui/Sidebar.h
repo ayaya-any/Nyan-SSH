@@ -3,6 +3,7 @@
 #include "core/SessionProfile.h"
 
 #include <QWidget>
+#include <QHash>
 #include <QVector>
 
 class QLabel;
@@ -40,6 +41,9 @@ protected:
 private:
     void rebuild();
     void applyFilter();
+
+    QHash<QString, QWidget *> m_cards;
+    QHash<QString, QString> m_cardSignatures;
 
     QVector<SessionProfile> m_profiles;
     QWidget *m_expanded = nullptr;

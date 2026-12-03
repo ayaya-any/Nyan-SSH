@@ -4,8 +4,10 @@
 #include "term/TerminalScreen.h"
 
 #include <QWidget>
+#include <QRegion>
 
 #include <array>
+#include <deque>
 
 class QTimer;
 class QListWidget;
@@ -106,8 +108,11 @@ private:
     void applyScroll(int deltaLines);
     void showTerminalMenu(const QPoint &globalPosition);
     void rebuildSearchMatches();
+    void updateSearchCache(const TerminalScreen::RowChanges &changes);
+    void ensureSearchCache();
     void scheduleSearchRefresh();
     void scheduleRender();
+    void scheduleRender(const QRegion &region);
     void scrollToCurrentSearchMatch();
     void notifySearchResults();
     QString textBeforeCursor() const;
@@ -159,9 +164,11 @@ private:
     QString m_searchQuery;
     bool m_searchCaseSensitive = false;
     QVector<SearchMatch> m_searchMatches;
-    QVector<QString> m_searchLineCache;
-    QVector<QVector<int>> m_searchColumnCache;
+    std::deque<QString> m_searchLineCache;
+    std::deque<QVector<int>> m_searchColumnCache;
     bool m_searchCacheDirty = true;
+    QRegion m_pendingRenderRegion;
+    bool m_pendingRenderFull = true;
     int m_searchCurrent = -1;
 
     mutable std::array<QColor, 256> m_ansiColorCache;

@@ -658,6 +658,13 @@ LIBSSH2_SFTP *SshConnection::openSftp(QString *error)
     return sftp;
 }
 
+void SshConnection::setBlocking(bool blocking)
+{
+    if (m_session)
+        libssh2_session_set_blocking(m_session, blocking ? 1 : 0);
+}
+
+
 void SshConnection::disconnect()
 {
     if (m_channel) {

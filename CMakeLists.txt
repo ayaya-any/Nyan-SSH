@@ -103,6 +103,8 @@ qt_add_library(nyan_core STATIC
     src/core/SshTypes.cpp
     src/core/SshTypes.h
     src/core/SshWorker.cpp
+    src/core/SocketWakeup.cpp
+    src/core/SocketWakeup.h
     src/core/SshWorker.h
     src/term/TerminalScreen.cpp
     src/term/TerminalScreen.h
@@ -140,6 +142,8 @@ qt_add_library(nyan_ui STATIC
     src/ui/MaterialIcons.h
     src/ui/MaterialWidgets.cpp
     src/ui/MaterialWidgets.h
+    src/ui/RemoteFileModel.cpp
+    src/ui/RemoteFileModel.h
     src/ui/SessionTab.cpp
     src/ui/SessionTab.h
     src/ui/SessionWindow.cpp
@@ -222,6 +226,21 @@ if(NYAN_BUILD_TESTS)
     target_link_libraries(nyan_terminal_completion_test PRIVATE nyan_ui Qt6::Test)
     set_target_properties(nyan_terminal_completion_test PROPERTIES WIN32_EXECUTABLE OFF)
     nyan_copy_openssl_runtime(nyan_terminal_completion_test)
+
+    qt_add_executable(nyan_file_model_bench tests/bench/file_model_benchmark.cpp)
+    target_link_libraries(nyan_file_model_bench PRIVATE nyan_ui)
+    set_target_properties(nyan_file_model_bench PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_file_model_bench)
+
+    qt_add_executable(nyan_remote_file_model_test tests/remote_file_model_test.cpp)
+    target_link_libraries(nyan_remote_file_model_test PRIVATE nyan_ui Qt6::Test)
+    set_target_properties(nyan_remote_file_model_test PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_remote_file_model_test)
+
+    qt_add_executable(nyan_sidebar_test tests/sidebar_test.cpp)
+    target_link_libraries(nyan_sidebar_test PRIVATE nyan_ui Qt6::Test)
+    set_target_properties(nyan_sidebar_test PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_sidebar_test)
 
     qt_add_executable(nyan_dialog_probe tests/dialog_probe.cpp)
     target_link_libraries(nyan_dialog_probe PRIVATE nyan_ui)

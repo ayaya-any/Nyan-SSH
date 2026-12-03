@@ -39,7 +39,7 @@ signals:
     void opened(const QString &homePath, const QString &hostKeyType);
     void openFailed(const QString &message);
     void closed();
-    void directoryListed(const QString &path, const QVector<nyan::SftpEntry> &entries);
+    void directoryListed(const QString &path, QVector<nyan::SftpEntry> entries);
     void directoryListFailed(const QString &path, const QString &message);
     void operationFinished(const QString &operation, const QString &path, bool ok, const QString &message);
     void transferProgress(int id, qint64 done, qint64 total);
@@ -54,6 +54,7 @@ private:
     bool removeRecursive(const QString &path, QString *error);
     QString sftpErrorText(const QString &context, int code = -1) const;
     bool transferCancelled(int id) const;
+    bool waitForSocket(int timeoutMs) const;
     bool askKeyboardInteractive(const QString &name, const QString &instruction,
                                 const QStringList &prompts, const QByteArray &echoMasks,
                                 const QStringList &prefills, QStringList *answers, QString *error);

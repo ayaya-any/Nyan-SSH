@@ -267,6 +267,21 @@ void WelcomePage::paintEvent(QPaintEvent *)
 
 void WelcomePage::setProfiles(const QVector<SessionProfile> &profiles)
 {
+    if (m_profiles.size() == profiles.size()) {
+        bool unchanged = true;
+        for (int index = 0; index < profiles.size(); ++index) {
+            const SessionProfile &next = profiles.at(index);
+            const SessionProfile &current = m_profiles.at(index);
+            if (next.id != current.id || next.displayName() != current.displayName()
+                || next.subtitle() != current.subtitle()
+                || next.lastUsedAt != current.lastUsedAt) {
+                unchanged = false;
+                break;
+            }
+        }
+        if (unchanged)
+            return;
+    }
     m_profiles = profiles;
     rebuildRecent();
 }

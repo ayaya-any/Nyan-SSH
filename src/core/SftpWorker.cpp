@@ -10,13 +10,24 @@
 
 #include <libssh2_sftp.h>
 
-#include <algorithm>
+#ifdef Q_OS_WIN
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <winsock2.h>
+#else
+#  include <sys/select.h>
+#  include <sys/socket.h>
+#  include <unistd.h>
+#endif
+
+#include <utility>
 
 namespace nyan {
 namespace {
 
 constexpr int kTransferBufferSize = 128 * 1024;
-constexpr int kTransferEagainSleepMs = 1;
+constexpr int kSocketWaitMs = 100;
 
 QDateTime fromEpoch(unsigned long seconds)
 {
@@ -40,6 +51,42 @@ SftpWorker::~SftpWorker()
     }
     m_connection.disconnect();
 }
+
+bool SftpWorker::waitForSocket(int timeoutMs) const
+{
+    if (!m_connection.session() || m_connection.socketDescriptor() < 0)
+        return false;
+
+    const int directions = libssh2_session_block_directions(m_connection.session());
+    fd_set readSet;
+    fd_set writeSet;
+    fd_set errorSet;
+    FD_ZERO(&readSet);
+    FD_ZERO(&writeSet);
+    FD_ZERO(&errorSet);
+#ifdef Q_OS_WIN
+    const SOCKET socket = static_cast<SOCKET>(m_connection.socketDescriptor());
+#else
+    const int socket = static_cast<int>(m_connection.socketDescriptor());
+#endif
+    if ((directions & LIBSSH2_SESSION_BLOCK_INBOUND) != 0)
+        FD_SET(socket, &readSet);
+    if ((directions & LIBSSH2_SESSION_BLOCK_OUTBOUND) != 0)
+        FD_SET(socket, &writeSet);
+    if (directions == 0)
+        FD_SET(socket, &readSet);
+    FD_SET(socket, &errorSet);
+
+    timeval timeout{};
+    timeout.tv_sec = qMax(0, timeoutMs) / 1000;
+    timeout.tv_usec = (qMax(0, timeoutMs) % 1000) * 1000;
+#ifdef Q_OS_WIN
+    return ::select(0, &readSet, &writeSet, &errorSet, &timeout) > 0;
+#else
+    return ::select(static_cast<int>(socket) + 1, &readSet, &writeSet, &errorSet, &timeout) > 0;
+#endif
+}
+
 
 bool SftpWorker::requireSftp(QString *error) const
 {
@@ -250,7 +297,7 @@ void SftpWorker::listDirectory(const QString &path)
             break;
         if (length < 0) {
             if (length == LIBSSH2_ERROR_EAGAIN) {
-                QThread::msleep(2);
+                waitForSocket(kSocketWaitMs);
                 continue;
             }
             libssh2_sftp_closedir(handle);
@@ -284,13 +331,8 @@ void SftpWorker::listDirectory(const QString &path)
 
     libssh2_sftp_closedir(handle);
 
-    std::sort(entries.begin(), entries.end(), [](const SftpEntry &a, const SftpEntry &b) {
-        if (a.isDirectory != b.isDirectory)
-            return a.isDirectory;
-        return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
-    });
 
-    emit directoryListed(path, entries);
+    emit directoryListed(path, std::move(entries));
 }
 
 void SftpWorker::makeDirectory(const QString &path)
@@ -402,7 +444,7 @@ bool SftpWorker::removeRecursive(const QString &path, QString *error)
             break;
         if (length < 0) {
             if (length == LIBSSH2_ERROR_EAGAIN) {
-                QThread::msleep(2);
+                waitForSocket(kSocketWaitMs);
                 continue;
             }
             libssh2_sftp_closedir(handle);
@@ -516,7 +558,7 @@ void SftpWorker::downloadFile(int id, const QString &remotePath, const QString &
                 failure = QStringLiteral("下载超时");
                 break;
             }
-            QThread::msleep(kTransferEagainSleepMs);
+            waitForSocket(kSocketWaitMs);
             continue;
         }
         ok = false;
@@ -610,7 +652,7 @@ void SftpWorker::uploadFile(int id, const QString &localPath, const QString &rem
                     failure = QStringLiteral("上传超时");
                     break;
                 }
-                QThread::msleep(kTransferEagainSleepMs);
+                waitForSocket(kSocketWaitMs);
                 continue;
             }
             ok = false;

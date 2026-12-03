@@ -1,4 +1,5 @@
 #include "ui/FilePanel.h"
+#include "ui/RemoteFileModel.h"
 
 #include "core/AppPaths.h"
 #include "core/SftpWorker.h"
@@ -36,6 +37,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace nyan::ui {
 namespace {
@@ -52,33 +54,6 @@ QString formatBytes(qint64 bytes)
     if (unit == 0)
         return QStringLiteral("%1 B").arg(bytes);
     return QStringLiteral("%1 %2").arg(value, 0, 'f', value < 10 ? 1 : 0).arg(QLatin1String(units[unit]));
-}
-
-QString fileIconFor(const SftpEntry &entry)
-{
-    if (entry.isDirectory)
-        return QStringLiteral("folder");
-    if (entry.isSymlink)
-        return QStringLiteral("link");
-    const QString suffix = QFileInfo(entry.name).suffix().toLower();
-    if (QStringList{QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
-                    QStringLiteral("gif"), QStringLiteral("webp"), QStringLiteral("svg"),
-                    QStringLiteral("bmp"), QStringLiteral("ico")}
-            .contains(suffix)) {
-        return QStringLiteral("image");
-    }
-    if (QStringList{QStringLiteral("txt"), QStringLiteral("md"), QStringLiteral("log"),
-                    QStringLiteral("json"), QStringLiteral("yaml"), QStringLiteral("yml"),
-                    QStringLiteral("ini"), QStringLiteral("cfg"), QStringLiteral("conf"),
-                    QStringLiteral("xml"), QStringLiteral("html"), QStringLiteral("css"),
-                    QStringLiteral("js"), QStringLiteral("ts"), QStringLiteral("cpp"),
-                    QStringLiteral("cc"), QStringLiteral("c"), QStringLiteral("h"),
-                    QStringLiteral("hpp"), QStringLiteral("py"), QStringLiteral("rs"),
-                    QStringLiteral("go"), QStringLiteral("java"), QStringLiteral("sh")}
-            .contains(suffix)) {
-        return QStringLiteral("file-text");
-    }
-    return QStringLiteral("file");
 }
 
 QString remoteName(const QString &path)
@@ -110,172 +85,6 @@ QString uniqueLocalPath(const QString &directory, const QString &fileName)
 // RemoteFileModel
 // ---------------------------------------------------------------------------
 
-class RemoteFileModel : public QAbstractTableModel {
-public:
-    enum Column {
-        NameColumn,
-        SizeColumn,
-        ModifiedColumn,
-        PermissionColumn,
-        ColumnCount,
-    };
-
-    explicit RemoteFileModel(QObject *parent = nullptr)
-        : QAbstractTableModel(parent)
-    {
-    }
-
-    void setEntries(const QVector<SftpEntry> &entries)
-    {
-        m_entries = entries;
-        rebuild();
-    }
-
-    void setShowHidden(bool show)
-    {
-        if (m_showHidden == show)
-            return;
-        m_showHidden = show;
-        rebuild();
-    }
-
-    SftpEntry entryAt(int row) const
-    {
-        if (row < 0 || row >= m_visible.size())
-            return {};
-        return m_visible.at(row);
-    }
-
-    int rowCount(const QModelIndex &parent = QModelIndex()) const override
-    {
-        return parent.isValid() ? 0 : m_visible.size();
-    }
-
-    int columnCount(const QModelIndex &parent = QModelIndex()) const override
-    {
-        return parent.isValid() ? 0 : ColumnCount;
-    }
-
-    QVariant data(const QModelIndex &index, int role) const override
-    {
-        if (!index.isValid() || index.row() < 0 || index.row() >= m_visible.size())
-            return {};
-        const SftpEntry &entry = m_visible.at(index.row());
-        const Palette &palette = Theme::instance().palette();
-
-        switch (role) {
-        case Qt::DisplayRole:
-            switch (index.column()) {
-            case NameColumn:
-                return entry.name;
-            case SizeColumn:
-                return entry.sizeText();
-            case ModifiedColumn:
-                return entry.modified.isValid() ? entry.modified.toString(QStringLiteral("MM-dd HH:mm"))
-                                                : QStringLiteral("—");
-            case PermissionColumn:
-                return entry.permissionText().isEmpty() ? QStringLiteral("—") : entry.permissionText();
-            default:
-                return {};
-            }
-        case Qt::DecorationRole:
-            if (index.column() == NameColumn) {
-                const QColor color = entry.isDirectory
-                                         ? palette.accent
-                                         : (entry.isSymlink ? palette.success : palette.textMuted);
-                return Icons::icon(fileIconFor(entry), color, 18);
-            }
-            return {};
-        case Qt::ForegroundRole:
-            if (index.column() == NameColumn)
-                return QColor(palette.text);
-            return QColor(palette.textMuted);
-        case Qt::TextAlignmentRole:
-            if (index.column() == SizeColumn)
-                return static_cast<int>(Qt::AlignRight | Qt::AlignVCenter);
-            if (index.column() == PermissionColumn)
-                return static_cast<int>(Qt::AlignLeft | Qt::AlignVCenter);
-            return static_cast<int>(Qt::AlignLeft | Qt::AlignVCenter);
-        case Qt::ToolTipRole:
-            return QStringLiteral("%1\n%2%3\n修改：%4")
-                .arg(entry.path, entry.sizeText(),
-                     entry.isDirectory ? QStringLiteral(" · 文件夹") : QString(),
-                     entry.modified.isValid() ? entry.modified.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
-                                              : QStringLiteral("未知"));
-        default:
-            return {};
-        }
-    }
-
-    QVariant headerData(int section, Qt::Orientation orientation, int role) const override
-    {
-        if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
-            return {};
-        switch (section) {
-        case NameColumn:
-            return QStringLiteral("名称");
-        case SizeColumn:
-            return QStringLiteral("大小");
-        case ModifiedColumn:
-            return QStringLiteral("修改时间");
-        case PermissionColumn:
-            return QStringLiteral("权限");
-        default:
-            return {};
-        }
-    }
-
-    void sort(int column, Qt::SortOrder order = Qt::AscendingOrder) override
-    {
-        m_sortColumn = column;
-        m_sortOrder = order;
-        rebuild();
-    }
-
-private:
-    void rebuild()
-    {
-        beginResetModel();
-        m_visible.clear();
-        m_visible.reserve(m_entries.size());
-        for (const SftpEntry &entry : m_entries) {
-            if (!m_showHidden && entry.name.startsWith(QLatin1Char('.')))
-                continue;
-            m_visible.append(entry);
-        }
-
-        std::sort(m_visible.begin(), m_visible.end(), [this](const SftpEntry &a, const SftpEntry &b) {
-            if (a.isDirectory != b.isDirectory)
-                return a.isDirectory;
-            int comparison = 0;
-            switch (m_sortColumn) {
-            case SizeColumn:
-                comparison = a.size < b.size ? -1 : (a.size > b.size ? 1 : 0);
-                break;
-            case ModifiedColumn:
-                comparison = a.modified < b.modified ? -1 : (a.modified > b.modified ? 1 : 0);
-                break;
-            case PermissionColumn:
-                comparison = QString::compare(a.permissionText(), b.permissionText());
-                break;
-            case NameColumn:
-            default:
-                comparison = QString::compare(a.name, b.name, Qt::CaseInsensitive);
-                break;
-            }
-            if (comparison == 0)
-                comparison = QString::compare(a.name, b.name, Qt::CaseInsensitive);
-            return m_sortOrder == Qt::AscendingOrder ? comparison < 0 : comparison > 0;
-        });
-        endResetModel();
-    }
-
-    QVector<SftpEntry> m_entries;
-    QVector<SftpEntry> m_visible;
-    bool m_showHidden = false;
-    int m_sortColumn = NameColumn;
-    Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
-};
 
 // ---------------------------------------------------------------------------
 // FilePanel
@@ -653,7 +462,6 @@ void FilePanel::openSession(const SshConfig &config, const QString &expectedFing
     m_expectedFingerprint = expectedFingerprint;
     m_initialPath = initialPath;
     m_ready = false;
-    m_entries.clear();
     if (m_model)
         m_model->setEntries({});
     destroyWorker();
@@ -810,20 +618,18 @@ void FilePanel::handleOpenFailed(const QString &message)
     if (m_shuttingDown)
         return;
     m_ready = false;
-    m_entries.clear();
     if (m_model)
         m_model->setEntries({});
     showError(message);
     emit notify(message);
 }
 
-void FilePanel::handleListing(const QString &path, const QVector<SftpEntry> &entries)
+void FilePanel::handleListing(const QString &path, QVector<SftpEntry> entries)
 {
     if (path != m_requestedPath)
         return;
     m_currentPath = path;
-    m_entries = entries;
-    m_model->setEntries(entries);
+    m_model->setEntries(std::move(entries));
     m_loading = false;
     updatePathEditor();
     showContent();
@@ -908,7 +714,7 @@ void FilePanel::updateStatus()
     if (!m_statusLabel)
         return;
     const int visible = m_model ? m_model->rowCount() : 0;
-    const int hidden = qMax(0, m_entries.size() - visible);
+    const int hidden = qMax(0, (m_model ? m_model->entryCount() : 0) - visible);
     int selected = 0;
     if (m_table && m_table->selectionModel())
         selected = m_table->selectionModel()->selectedRows().size();
@@ -960,11 +766,11 @@ QVector<int> FilePanel::selectedRows() const
     if (!m_table || !m_table->selectionModel())
         return rows;
     const QModelIndexList indexes = m_table->selectionModel()->selectedRows();
-    for (const QModelIndex &index : indexes) {
-        if (!rows.contains(index.row()))
-            rows.append(index.row());
-    }
+    rows.reserve(indexes.size());
+    for (const QModelIndex &index : indexes)
+        rows.append(index.row());
     std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
     return rows;
 }
 
@@ -988,11 +794,7 @@ SftpEntry FilePanel::entryAtRow(int row) const
 
 bool FilePanel::remoteEntryExists(const QString &name) const
 {
-    for (const SftpEntry &entry : m_entries) {
-        if (entry.name == name)
-            return true;
-    }
-    return false;
+    return m_model && m_model->containsName(name);
 }
 
 void FilePanel::openEntry(const SftpEntry &entry)

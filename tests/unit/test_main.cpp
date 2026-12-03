@@ -4,6 +4,7 @@
 #include "core/SessionProfile.h"
 #include "core/SessionStore.h"
 #include "core/SftpTypes.h"
+#include "core/SocketWakeup.h"
 #include "core/SshConfigFile.h"
 #include "term/TerminalScreen.h"
 
@@ -309,6 +310,62 @@ private slots:
         QCOMPARE(screen.lineText(3), QStringLiteral("four"));
         QCOMPARE(screen.lineText(4), QStringLiteral("five"));
     }
+    void recentProfilesUseNewestFirst()
+    {
+        SessionStore store;
+        const QDateTime base = QDateTime::currentDateTimeUtc();
+        for (int index = 0; index < 5; ++index) {
+            SessionProfile value;
+            value.id = QStringLiteral("profile-%1").arg(index);
+            value.name = QStringLiteral("Profile %1").arg(index);
+            value.host = QStringLiteral("example.com");
+            value.lastUsedAt = base.addSecs(index);
+            store.upsert(value);
+        }
+        const QVector<SessionProfile> recent = store.recent(3);
+        QCOMPARE(recent.size(), 3);
+        QCOMPARE(recent.at(0).id, QStringLiteral("profile-4"));
+        QCOMPARE(recent.at(1).id, QStringLiteral("profile-3"));
+        QCOMPARE(recent.at(2).id, QStringLiteral("profile-2"));
+    }
+
+    void screenReportsChangedRowsForIncrementalCaches()
+    {
+        TerminalScreen screen(20, 5);
+        TerminalScreen::RowChanges initial = screen.takeRowChanges();
+        QVERIFY(initial.all);
+
+        screen.feed(QByteArrayLiteral("hello"));
+        TerminalScreen::RowChanges changed = screen.takeRowChanges();
+        QVERIFY(!changed.all);
+        QVERIFY(changed.rows.contains(screen.absoluteRow(0)));
+
+        screen.feed(QByteArrayLiteral("\x1b[2J"));
+        TerminalScreen::RowChanges cleared = screen.takeRowChanges();
+        QVERIFY(cleared.all || cleared.rows.size() >= screen.rows());
+
+        TerminalScreen scrolling(20, 4);
+        scrolling.setMaxScrollback(2);
+        for (int index = 0; index < 12; ++index)
+            scrolling.feed(QStringLiteral("line %1\r\n").arg(index).toUtf8());
+        scrolling.takeRowChanges();
+        scrolling.feed(QByteArrayLiteral("x\r\n"));
+        TerminalScreen::RowChanges trimmed = scrolling.takeRowChanges();
+        QVERIFY(!trimmed.all);
+        QVERIFY(trimmed.trimmedPrefix > 0);
+    }
+
+
+    void socketWakeupDelivers()
+    {
+        SocketWakeup wakeup;
+        QVERIFY(wakeup.readDescriptor() >= 0);
+        wakeup.wake();
+        QCOMPARE(wakeup.wait(-1, 1000), SocketWakeup::WaitResult::Wake);
+        QCOMPARE(wakeup.wait(-1, 10), SocketWakeup::WaitResult::Timeout);
+    }
+
+
 };
 
 QTEST_MAIN(CoreTests)

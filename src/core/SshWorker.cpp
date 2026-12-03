@@ -62,11 +62,13 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
     }
 
     setState(SshState::Connected, QStringLiteral("已连接"));
+    m_connection.setBlocking(false);
 
     QElapsedTimer keepAliveTimer;
     keepAliveTimer.start();
     int secondsToNextKeepAlive = config.keepAliveSeconds;
     QByteArray pending;
+    int pendingOffset = 0;
     QString disconnectReason = QStringLiteral("连接已关闭");
 
     while (!m_stop.load(std::memory_order_relaxed)) {
@@ -77,15 +79,22 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
             break;
         }
 
-        if (pending.isEmpty())
+        if (pending.isEmpty()) {
             pending = takePendingWrite();
+            pendingOffset = 0;
+        }
 
         if (!pending.isEmpty()) {
-            const ssize_t written = libssh2_channel_write_ex(channel, 0, pending.constData(),
-                                                             static_cast<size_t>(pending.size()));
+            const ssize_t written = libssh2_channel_write_ex(
+                channel, 0, pending.constData() + pendingOffset,
+                static_cast<size_t>(pending.size() - pendingOffset));
             if (written > 0) {
                 didWork = true;
-                pending.remove(0, static_cast<int>(written));
+                pendingOffset += static_cast<int>(written);
+                if (pendingOffset >= pending.size()) {
+                    pending.clear();
+                    pendingOffset = 0;
+                }
             } else if (written < 0 && written != LIBSSH2_ERROR_EAGAIN) {
                 disconnectReason = SshConnection::lastErrorText(m_connection.session(),
                                                                 QStringLiteral("写入终端失败"));
@@ -97,7 +106,7 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
         char buffer[32768];
         ssize_t read = 0;
         QByteArray received;
-        received.reserve(sizeof(buffer) * 4);
+        received.reserve(sizeof(buffer) * 16);
         while ((read = libssh2_channel_read_ex(channel, 0, buffer, sizeof(buffer))) > 0) {
             received.append(buffer, static_cast<int>(read));
             if (received.size() >= 512 * 1024)
@@ -115,8 +124,15 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
             break;
         }
 
-        if (libssh2_channel_eof(channel)) {
+        const int eof = libssh2_channel_eof(channel);
+        if (eof == 1) {
             disconnectReason = QStringLiteral("远程主机关闭了连接");
+            break;
+        }
+        if (eof < 0 && eof != LIBSSH2_ERROR_EAGAIN) {
+            disconnectReason = SshConnection::lastErrorText(m_connection.session(),
+                                                            QStringLiteral("检测终端状态失败"));
+            emit errorOccurred(disconnectReason);
             break;
         }
 
@@ -144,16 +160,18 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
         if (didWork) {
             QThread::yieldCurrentThread();
         } else if (!m_stop.load(std::memory_order_relaxed)) {
-            QMutexLocker locker(&m_wakeMutex);
-            if (!m_stop.load(std::memory_order_relaxed))
-                m_wakeCondition.wait(&m_wakeMutex, 8);
-        }    }
+            m_wakeup.wait(m_connection.socketDescriptor(), 250, !pending.isEmpty());
+        }
+    }
 
-    if (pending.isEmpty())
+    if (pending.isEmpty()) {
         pending = takePendingWrite();
+        pendingOffset = 0;
+    }
     if (!pending.isEmpty() && m_connection.channel() && !m_stop.load()) {
-        libssh2_channel_write_ex(m_connection.channel(), 0, pending.constData(),
-                                 static_cast<size_t>(pending.size()));
+        libssh2_channel_write_ex(m_connection.channel(), 0,
+                                 pending.constData() + pendingOffset,
+                                 static_cast<size_t>(pending.size() - pendingOffset));
     }
 
     if (m_stop.load(std::memory_order_relaxed))
@@ -286,8 +304,7 @@ void SshWorker::requestStop()
 
 void SshWorker::wakeWorker()
 {
-    QMutexLocker locker(&m_wakeMutex);
-    m_wakeCondition.wakeAll();
+    m_wakeup.wake();
 }
 
 void SshWorker::setState(SshState state, const QString &detail)

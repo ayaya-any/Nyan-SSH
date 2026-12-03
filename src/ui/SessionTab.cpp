@@ -562,8 +562,6 @@ void SessionTab::startWorker()
 
     if (m_sessions && m_sessions->find(m_profile.id)) {
         m_profile.lastUsedAt = QDateTime::currentDateTimeUtc();
-        m_sessions->upsert(m_profile);
-        m_sessions->save();
         emit sessionProfileChanged(m_profile);
     }
 

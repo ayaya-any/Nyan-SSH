@@ -131,15 +131,20 @@ void SessionStore::touch(const QString &id)
 QVector<SessionProfile> SessionStore::recent(int limit) const
 {
     QVector<SessionProfile> copy = m_profiles;
-    std::sort(copy.begin(), copy.end(), [](const SessionProfile &a, const SessionProfile &b) {
+    const auto newer = [](const SessionProfile &a, const SessionProfile &b) {
         const QDateTime at = a.lastUsedAt.isValid() ? a.lastUsedAt : a.createdAt;
         const QDateTime bt = b.lastUsedAt.isValid() ? b.lastUsedAt : b.createdAt;
         if (at == bt)
-            return a.name.toLower() < b.name.toLower();
+            return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
         return at > bt;
-    });
-    if (limit > 0 && copy.size() > limit)
-        copy.resize(limit);
+    };
+    const int count = limit > 0 ? qMin(limit, copy.size()) : copy.size();
+    if (count < copy.size()) {
+        std::partial_sort(copy.begin(), copy.begin() + count, copy.end(), newer);
+        copy.resize(count);
+    } else {
+        std::sort(copy.begin(), copy.end(), newer);
+    }
     return copy;
 }
 

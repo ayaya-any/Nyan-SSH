@@ -10,6 +10,7 @@
 #include <QVector>
 
 class QLabel;
+class QTimer;
 class QStackedWidget;
 class QTabWidget;
 
@@ -42,6 +43,9 @@ private:
     void buildUi();
     void loadData();
     void refreshLibrary();
+    void scheduleSessionSave();
+    void flushSessionSave();
+    void scheduleLibraryRefresh();
     void updateStatusBar();
     void updateActiveCount();
 
@@ -94,6 +98,10 @@ private:
     QLabel *m_statusLeft = nullptr;
     QLabel *m_statusRight = nullptr;
     QHash<SessionTab *, SessionWindow *> m_detached;
+
+    QTimer *m_sessionSaveTimer = nullptr;
+    QTimer *m_libraryRefreshTimer = nullptr;
+    bool m_sessionDirty = false;
 
     bool m_shown = false;
     bool m_closing = false;

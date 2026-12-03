@@ -99,3 +99,51 @@ reduced from 5 ms to 1 ms.
 1. Dirty-row repaint for terminal output updates, further reducing paint cost.
 2. Background/incremental cold-search indexing.
 3. Large-directory SFTP listing and UI model refresh profiling.
+## 2026-12-03 Completion Pass
+
+Final Release build: Qt 6.12.0, Windows 11 24H2. Three terminal runs were used; values below are medians.
+
+| Metric | Final |
+| --- | ---: |
+| ANSI parser feed | 112.04 MiB/s |
+| TerminalWidget feed | 76.13 MiB/s |
+| Full-screen paint | 4.11 ms avg / 4.44 ms p95 |
+| Search cold scan | 37.22 ms |
+| Search warm, 10% matching rows | 0.96 ms |
+| Search warm, all rows | 1.37 ms |
+| Search-active paint | 4.10 ms |
+| 1 MiB streaming feed+paint | 21.39 ms / 2 paints |
+| Log buffered write (workspace temp) | 2.64 ms / 8 MiB |
+| SFTP 128 KiB upload/download | 105.25 / 251.95 MiB/s |
+| SFTP 256 KiB upload/download | 115.20 / 257.86 MiB/s |
+
+The AppData logging cell could not be opened in the current sandbox; the existing AppData measurements from earlier isolated runs remain valid but were not re-recorded here.
+
+### Completion-pass optimizations
+
+1. Session profile saves and library refreshes are coalesced with single-shot timers; opening or reconnecting no longer saves the session JSON twice.
+2. Sidebar cards are reused by profile id and display signature. Only changed cards are recreated; active-session changes no longer rebuild the full session list.
+3. `SessionStore::recent()` uses `partial_sort`; welcome-page recent cards skip unchanged rebuilds.
+4. `RemoteFileModel` now precomputes icon kind, size text, modified text and permission text; listings are moved into the model instead of copied into a second vector.
+5. The duplicate SFTP listing sort was removed. The model sorts visible row indices, so directory listings only pay one sort.
+6. Selected-row deduplication is `sort` + `unique` rather than repeated linear `contains()` checks.
+7. TerminalScreen tracks dirty absolute rows and trimmed scrollback prefixes. TerminalWidget updates only changed search-cache entries and uses `std::deque` for O(1) scrollback trimming.
+8. Search highlighting uses `lower_bound` over sorted matches, eliminating a full match scan for every visible row.
+9. Terminal output paints the changed row rectangles plus old/new cursor rows; full repaint is retained for search, selection, scrolling, resize and alternate-screen transitions.
+10. SSH uses a loopback wake socket with `select()`, a non-blocking libssh2 session, and offset-based pending writes. Input wakes the worker immediately instead of relying on an 8 ms poll.
+11. SFTP `EAGAIN` paths wait for socket readiness via `select()` instead of unconditional 1–2 ms sleeps.
+
+### Large directory model benchmark
+
+Command: `.\scripts\file-model-bench.ps1 -SkipBuild --entries 10000`
+
+| Entries | Load | Sort | Show hidden | 2,000 data calls |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 24.14 ms | 0.49 ms | 0.47 ms | 0.88 ms |
+| 50,000 | 125.14 ms | 3.08 ms | 2.51 ms | 0.59 ms |
+
+### Remaining candidates
+
+1. Cold search is still bounded by building text for the full 5,000-line scrollback (about 37 ms). A background/incremental prewarm could move this off the interaction path.
+2. A 50,000-entry directory still spends about 125 ms building cached display metadata. Streaming rows or a worker-side prepared model could reduce first-paint latency further.
+3. AppData log-path measurements should be repeated in an unrestricted environment.

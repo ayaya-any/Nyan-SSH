@@ -49,6 +49,7 @@ TerminalScreen::TerminalScreen(int columns, int rows)
 
 void TerminalScreen::reset()
 {
+    markAllRowsChanged();
     m_primary.clear();
     for (int i = 0; i < m_rows; ++i)
         m_primary.push_back(blankLine());
@@ -94,6 +95,7 @@ void TerminalScreen::reset()
 
 void TerminalScreen::resize(int columns, int rows)
 {
+    markAllRowsChanged();
     columns = qBound(2, columns, 1000);
     rows = qBound(2, rows, 400);
     if (columns == m_columns && rows == m_rows)
@@ -189,13 +191,37 @@ int TerminalScreen::activeTop() const
     return m_altActive ? 0 : primaryTop();
 }
 
+void TerminalScreen::markRowChanged(int absoluteRow)
+{
+    markRowsChanged(absoluteRow, absoluteRow);
+}
+
+void TerminalScreen::markRowsChanged(int firstRow, int lastRow)
+{
+    if (m_allRowsChanged)
+        return;
+    firstRow = qMax(0, firstRow);
+    lastRow = qMin(lastRow, totalLines() - 1);
+    for (int row = firstRow; row <= lastRow; ++row)
+        m_changedRows.insert(row);
+}
+
+void TerminalScreen::markAllRowsChanged()
+{
+    m_allRowsChanged = true;
+    m_changedRows.clear();
+    m_trimmedPrefix = 0;
+}
+
 TerminalScreen::Line &TerminalScreen::lineRef(int absoluteRow)
 {
     if (m_altActive) {
         const int index = qBound(0, absoluteRow, m_alt.size() - 1);
+        markRowChanged(index);
         return m_alt[index];
     }
     const int index = qBound(0, absoluteRow, static_cast<int>(m_primary.size()) - 1);
+    markRowChanged(index);
     return m_primary[static_cast<size_t>(index)];
 }
 
@@ -216,16 +242,23 @@ TerminalScreen::Line &TerminalScreen::screenLineRef(int screenRow)
 
 void TerminalScreen::ensurePrimaryLines()
 {
-    while (static_cast<int>(m_primary.size()) < m_rows)
+    while (static_cast<int>(m_primary.size()) < m_rows) {
         m_primary.push_back(blankLine());
+        markRowChanged(static_cast<int>(m_primary.size()) - 1);
+    }
     trimScrollback();
 }
 
 void TerminalScreen::trimScrollback()
 {
     const int maximum = m_rows + qMax(0, m_maxScrollback);
-    while (static_cast<int>(m_primary.size()) > maximum)
+    int removed = 0;
+    while (static_cast<int>(m_primary.size()) > maximum) {
         m_primary.pop_front();
+        ++removed;
+    }
+    if (removed > 0 && !m_allRowsChanged)
+        m_trimmedPrefix += removed;
 }
 
 Cell TerminalScreen::blankCell(quint32 background) const
@@ -316,17 +349,21 @@ void TerminalScreen::scrollUpRegion(int top, int bottom, int count)
             m_alt.removeAt(top);
             m_alt.insert(bottom, blankLine());
         }
+        markRowsChanged(top, bottom);
     } else if (top == 0 && bottom == m_rows - 1) {
         for (int i = 0; i < count; ++i) {
             m_primary.push_back(blankLine());
             trimScrollback();
         }
+        markRowsChanged(qMax(0, static_cast<int>(m_primary.size()) - count),
+                        static_cast<int>(m_primary.size()) - 1);
     } else {
         const int base = primaryTop();
         for (int i = 0; i < count; ++i) {
             m_primary.erase(m_primary.begin() + base + top);
             m_primary.insert(m_primary.begin() + base + bottom, blankLine());
         }
+        markRowsChanged(base + top, base + bottom);
     }
     m_dirty = true;
 }
@@ -344,12 +381,14 @@ void TerminalScreen::scrollDownRegion(int top, int bottom, int count)
             m_alt.removeAt(bottom);
             m_alt.insert(top, blankLine());
         }
+        markRowsChanged(top, bottom);
     } else {
         const int base = primaryTop();
         for (int i = 0; i < count; ++i) {
             m_primary.erase(m_primary.begin() + base + bottom);
             m_primary.insert(m_primary.begin() + base + top, blankLine());
         }
+        markRowsChanged(base + top, base + bottom);
     }
     m_dirty = true;
 }
@@ -365,12 +404,14 @@ void TerminalScreen::insertLines(int count)
             m_alt.removeAt(m_scrollBottom);
             m_alt.insert(m_cursor.row, blankLine());
         }
+        markRowsChanged(m_cursor.row, m_scrollBottom);
     } else {
         const int base = primaryTop();
         for (int i = 0; i < count; ++i) {
             m_primary.erase(m_primary.begin() + base + m_scrollBottom);
             m_primary.insert(m_primary.begin() + base + m_cursor.row, blankLine());
         }
+        markRowsChanged(base + m_cursor.row, base + m_scrollBottom);
     }
     m_dirty = true;
 }
@@ -386,12 +427,14 @@ void TerminalScreen::deleteLines(int count)
             m_alt.removeAt(m_cursor.row);
             m_alt.insert(m_scrollBottom, blankLine());
         }
+        markRowsChanged(m_cursor.row, m_scrollBottom);
     } else {
         const int base = primaryTop();
         for (int i = 0; i < count; ++i) {
             m_primary.erase(m_primary.begin() + base + m_cursor.row);
             m_primary.insert(m_primary.begin() + base + m_scrollBottom, blankLine());
         }
+        markRowsChanged(base + m_cursor.row, base + m_scrollBottom);
     }
     m_dirty = true;
 }
@@ -464,8 +507,13 @@ void TerminalScreen::eraseInDisplay(int mode)
                 line[c] = blankCell(m_cursor.bg);
         }
         if (!m_altActive) {
-            while (static_cast<int>(m_primary.size()) > m_rows)
+            int removed = 0;
+            while (static_cast<int>(m_primary.size()) > m_rows) {
                 m_primary.pop_front();
+                ++removed;
+            }
+            if (removed > 0)
+                markAllRowsChanged();
         }
         m_dirty = true;
         return;
@@ -573,6 +621,7 @@ void TerminalScreen::enterAltScreen(bool saveCursorState, bool clear)
     m_cursor.wrapPending = false;
     m_scrollTop = 0;
     m_scrollBottom = m_rows - 1;
+    markAllRowsChanged();
     m_dirty = true;
 }
 
@@ -589,6 +638,7 @@ void TerminalScreen::exitAltScreen(bool restoreCursorState)
     }
     m_scrollTop = 0;
     m_scrollBottom = m_rows - 1;
+    markAllRowsChanged();
     m_dirty = true;
 }
 
@@ -1301,6 +1351,21 @@ bool TerminalScreen::takeDirty()
     return dirty;
 }
 
+TerminalScreen::RowChanges TerminalScreen::takeRowChanges()
+{
+    RowChanges changes;
+    changes.all = m_allRowsChanged || m_changedRows.size() >= totalLines();
+    changes.trimmedPrefix = m_allRowsChanged ? 0 : m_trimmedPrefix;
+    if (!changes.all) {
+        changes.rows = m_changedRows.values();
+        std::sort(changes.rows.begin(), changes.rows.end());
+    }
+    m_allRowsChanged = false;
+    m_trimmedPrefix = 0;
+    m_changedRows.clear();
+    return changes;
+}
+
 bool TerminalScreen::takeBell()
 {
     const bool bell = m_bell;
@@ -1372,8 +1437,13 @@ void TerminalScreen::clearScrollback()
 {
     if (m_altActive)
         return;
-    while (static_cast<int>(m_primary.size()) > m_rows)
+    int removed = 0;
+    while (static_cast<int>(m_primary.size()) > m_rows) {
         m_primary.pop_front();
+        ++removed;
+    }
+    if (removed > 0 && !m_allRowsChanged)
+        m_trimmedPrefix += removed;
     m_dirty = true;
 }
 

@@ -13,10 +13,12 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
+#include <QSet>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 namespace nyan::ui {
 namespace {
@@ -48,6 +50,25 @@ private:
     QColor m_color;
 };
 
+QString sessionDisplaySignature(const SessionProfile &profile)
+{
+    return QStringLiteral("%1|%2|%3|%4|%5|%6")
+        .arg(profile.displayName(), profile.subtitle(),
+             profile.color.isEmpty() ? SessionProfile::defaultColorFor(profile.id) : profile.color,
+             profile.auth == AuthType::PublicKey ? QStringLiteral("key") : QStringLiteral("password"),
+             profile.autoLogin ? QStringLiteral("auto") : QStringLiteral("manual"),
+             profile.isUsableForAutoLogin() ? QStringLiteral("usable") : QStringLiteral("incomplete"));
+}
+
+bool profileNewer(const SessionProfile &a, const SessionProfile &b)
+{
+    const QDateTime at = a.lastUsedAt.isValid() ? a.lastUsedAt : a.createdAt;
+    const QDateTime bt = b.lastUsedAt.isValid() ? b.lastUsedAt : b.createdAt;
+    if (at == bt)
+        return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
+    return at > bt;
+}
+
 class SessionCard : public MCard {
 public:
     SessionCard(const SessionProfile &profile, QWidget *parent = nullptr)
@@ -58,6 +79,8 @@ public:
         setCursor(Qt::PointingHandCursor);
         setFixedHeight(76);
         setToolTip(QStringLiteral("%1\n%2").arg(profile.displayName(), profile.subtitle()));
+        setProperty("sessionId", profile.id);
+        setProperty("displaySignature", sessionDisplaySignature(profile));
 
         auto *layout = new QHBoxLayout(this);
         layout->setContentsMargins(12, 10, 10, 10);
@@ -204,6 +227,7 @@ Sidebar::Sidebar(QWidget *parent)
     scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; }"));
     m_listContainer = new QWidget;
+    m_listContainer->setObjectName(QStringLiteral("sessionListContainer"));
     m_listContainer->setStyleSheet(QStringLiteral("background: transparent;"));
     m_listLayout = new QVBoxLayout(m_listContainer);
     m_listLayout->setContentsMargins(0, 0, 0, 0);
@@ -268,6 +292,7 @@ Sidebar::Sidebar(QWidget *parent)
 
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         update();
+        m_cardSignatures.clear();
         rebuild();
     });
 }
@@ -305,14 +330,25 @@ void Sidebar::setBackdropActive(bool active)
 
 void Sidebar::setProfiles(const QVector<SessionProfile> &profiles)
 {
-    m_profiles = profiles;
-    std::sort(m_profiles.begin(), m_profiles.end(), [](const SessionProfile &a, const SessionProfile &b) {
-        const QDateTime at = a.lastUsedAt.isValid() ? a.lastUsedAt : a.createdAt;
-        const QDateTime bt = b.lastUsedAt.isValid() ? b.lastUsedAt : b.createdAt;
-        if (at == bt)
-            return a.name.toLower() < b.name.toLower();
-        return at > bt;
-    });
+    QVector<SessionProfile> sorted = profiles;
+    std::sort(sorted.begin(), sorted.end(), profileNewer);
+
+    bool unchanged = sorted.size() == m_profiles.size();
+    if (unchanged) {
+        for (int index = 0; index < sorted.size(); ++index) {
+            const SessionProfile &next = sorted.at(index);
+            const SessionProfile &current = m_profiles.at(index);
+            if (next.id != current.id
+                || sessionDisplaySignature(next) != sessionDisplaySignature(current)) {
+                unchanged = false;
+                break;
+            }
+        }
+    }
+    if (unchanged)
+        return;
+
+    m_profiles = std::move(sorted);
     rebuild();
 }
 
@@ -321,21 +357,42 @@ void Sidebar::rebuild()
     if (!m_listLayout)
         return;
 
-    for (int i = m_listLayout->count() - 1; i >= 0; --i) {
-        QLayoutItem *item = m_listLayout->takeAt(i);
-        if (item->widget() && item->widget() != m_emptyLabel)
-            item->widget()->deleteLater();
+    QSet<QString> wantedIds;
+    QHash<QString, QString> wantedSignatures;
+    for (const SessionProfile &profile : m_profiles) {
+        wantedIds.insert(profile.id);
+        wantedSignatures.insert(profile.id, sessionDisplaySignature(profile));
+    }
+
+    while (m_listLayout->count() > 0) {
+        QLayoutItem *item = m_listLayout->takeAt(0);
+        QWidget *widget = item ? item->widget() : nullptr;
+        if (widget && widget != m_emptyLabel) {
+            const QString id = widget->property("sessionId").toString();
+            if (!wantedIds.contains(id)) {
+                if (m_cards.value(id) == widget)
+                    m_cards.remove(id);
+                m_cardSignatures.remove(id);
+                widget->deleteLater();
+            }
+        }
         delete item;
     }
     m_listLayout->addWidget(m_emptyLabel);
     m_listLayout->addStretch();
 
     for (const SessionProfile &profile : m_profiles) {
-        auto *card = new SessionCard(profile, m_listContainer);
-        card->connectCallback = [this, id = profile.id] { emit connectRequested(id); };
-        card->editCallback = [this, id = profile.id] { emit editRequested(id); };
-        card->duplicateCallback = [this, id = profile.id] { emit duplicateRequested(id); };
-        card->deleteCallback = [this, id = profile.id] { emit deleteRequested(id); };
+        const QString signature = wantedSignatures.value(profile.id);
+        QWidget *card = m_cards.value(profile.id);
+        if (!card || m_cardSignatures.value(profile.id) != signature) {
+            if (card) {
+                card->deleteLater();
+                m_cards.remove(profile.id);
+            }
+            card = new SessionCard(profile, m_listContainer);
+            m_cards.insert(profile.id, card);
+            m_cardSignatures.insert(profile.id, signature);
+        }
         m_listLayout->insertWidget(m_listLayout->count() - 1, card);
     }
 

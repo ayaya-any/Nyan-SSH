@@ -221,6 +221,16 @@ MainWindow::MainWindow(QWidget *parent)
     setMinimumSize(1040, 660);
 
     buildUi();
+
+    m_sessionSaveTimer = new QTimer(this);
+    m_sessionSaveTimer->setSingleShot(true);
+    m_sessionSaveTimer->setInterval(350);
+    connect(m_sessionSaveTimer, &QTimer::timeout, this, &MainWindow::flushSessionSave);
+
+    m_libraryRefreshTimer = new QTimer(this);
+    m_libraryRefreshTimer->setSingleShot(true);
+    m_libraryRefreshTimer->setInterval(120);
+    connect(m_libraryRefreshTimer, &QTimer::timeout, this, &MainWindow::refreshLibrary);
     applySettings();
     setSidebarCollapsed(m_settings.sidebarCollapsed, false);
     loadData();
@@ -229,6 +239,7 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    flushSessionSave();
     saveWindowState();
     m_settings.save();
 }
@@ -464,6 +475,36 @@ void MainWindow::refreshLibrary()
     updateStatusBar();
 }
 
+void MainWindow::scheduleSessionSave()
+{
+    m_sessionDirty = true;
+    if (m_sessionSaveTimer)
+        m_sessionSaveTimer->start();
+    else
+        flushSessionSave();
+}
+
+void MainWindow::flushSessionSave()
+{
+    if (!m_sessionDirty)
+        return;
+    m_sessionDirty = false;
+    QString error;
+    if (!m_sessions.save(&error)) {
+        m_sessionDirty = true;
+        showSnackbar(error);
+    }
+}
+
+void MainWindow::scheduleLibraryRefresh()
+{
+    if (m_libraryRefreshTimer)
+        m_libraryRefreshTimer->start();
+    else
+        refreshLibrary();
+}
+
+
 void MainWindow::updateActiveCount()
 {
     const int active = activeSessionCount();
@@ -599,10 +640,8 @@ void MainWindow::openConnection(const SessionProfile &profile, bool persist)
 
     if (persist) {
         m_sessions.upsert(profile);
-        QString error;
-        if (!m_sessions.save(&error))
-            showSnackbar(error);
-        refreshLibrary();
+        scheduleSessionSave();
+        scheduleLibraryRefresh();
     }
 
     auto *tab = new SessionTab(profile, &m_sessions, &m_hostKeys, &m_settings, this);
@@ -627,12 +666,10 @@ void MainWindow::openConnection(const SessionProfile &profile, bool persist)
         if (!existed && !profile.rememberPassword)
             return;
         m_sessions.upsert(profile);
-        QString error;
-        if (!m_sessions.save(&error))
-            showSnackbar(error);
+        scheduleSessionSave();
         if (!existed)
             showSnackbar(QStringLiteral("会话已保存到侧边栏"));
-        refreshLibrary();
+        scheduleLibraryRefresh();
     });
     connect(tab, &SessionTab::termFontSizeChanged, this, [this](int size) {
         m_settings.terminalFontSize = qBound(7, size, 32);
@@ -667,7 +704,6 @@ void MainWindow::attachSessionTab(SessionTab *tab)
     m_content->setCurrentWidget(m_tabs);
     updateActiveCount();
     updateStatusBar();
-    refreshLibrary();
 }
 
 void MainWindow::detachSession(SessionTab *tab)
@@ -692,7 +728,6 @@ void MainWindow::detachSession(SessionTab *tab)
         m_content->setCurrentWidget(m_welcome);
     updateActiveCount();
     updateStatusBar();
-    refreshLibrary();
 }
 
 void MainWindow::reattachSession(SessionWindow *window)
@@ -748,7 +783,6 @@ void MainWindow::closeTab(int index)
         m_content->setCurrentWidget(m_welcome);
     updateActiveCount();
     updateStatusBar();
-    refreshLibrary();
 }
 
 void MainWindow::closeAllTabs()
@@ -780,10 +814,8 @@ void MainWindow::newConnectionDialog()
     const SessionProfile profile = dialog.profile();
     if (dialog.saveRequested()) {
         m_sessions.upsert(profile);
-        QString error;
-        if (!m_sessions.save(&error))
-            showSnackbar(error);
-        refreshLibrary();
+        scheduleSessionSave();
+        scheduleLibraryRefresh();
     }
     openConnection(profile, false);
 }
@@ -800,12 +832,8 @@ void MainWindow::importSshConfig()
     for (const SessionProfile &profile : imported)
         m_sessions.upsert(profile);
 
-    QString error;
-    if (!m_sessions.save(&error)) {
-        showSnackbar(error);
-        return;
-    }
-    refreshLibrary();
+    scheduleSessionSave();
+    scheduleLibraryRefresh();
     showSnackbar(QStringLiteral("已从 SSH 配置导入 %1 个会话").arg(imported.size()));
 }
 
@@ -828,10 +856,8 @@ void MainWindow::editProfile(const QString &id)
         }
     }
     m_sessions.upsert(updated);
-    QString error;
-    if (!m_sessions.save(&error))
-        showSnackbar(error);
-    refreshLibrary();
+    scheduleSessionSave();
+    scheduleLibraryRefresh();
 
     if (dialog.connectAfterSave())
         openConnection(updated, false);
@@ -849,10 +875,8 @@ void MainWindow::duplicateProfile(const QString &id)
     copy.createdAt = QDateTime::currentDateTimeUtc();
     copy.lastUsedAt = QDateTime();
     m_sessions.upsert(copy);
-    QString error;
-    if (!m_sessions.save(&error))
-        showSnackbar(error);
-    refreshLibrary();
+    scheduleSessionSave();
+    scheduleLibraryRefresh();
     showSnackbar(QStringLiteral("已复制会话"));
 }
 
@@ -868,10 +892,8 @@ void MainWindow::deleteProfile(const QString &id)
     if (!Dialogs::confirm(this, QStringLiteral("删除会话"), message, QStringLiteral("删除"), true))
         return;
     m_sessions.remove(id);
-    QString error;
-    if (!m_sessions.save(&error))
-        showSnackbar(error);
-    refreshLibrary();
+    scheduleSessionSave();
+    scheduleLibraryRefresh();
     showSnackbar(QStringLiteral("会话已从列表移除"));
 }
 
@@ -886,7 +908,6 @@ void MainWindow::showSettings()
     applySettings();
     for (SessionTab *tab : allSessionTabs())
         tab->applySettings(&m_settings);
-    refreshLibrary();
     showSnackbar(QStringLiteral("设置已保存"));
 }
 
@@ -1174,6 +1195,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     }
 
     m_closing = true;
+    flushSessionSave();
     saveWindowState();
     m_settings.save();
     closeAllTabs();

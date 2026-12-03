@@ -71,7 +71,32 @@ private slots:
 
         terminal.feed(QByteArrayLiteral("alpha again\r\n"));
         QTRY_COMPARE_WITH_TIMEOUT(terminal.searchResultCount(), 2, 1000);
-    }};
+    }
+
+    void multipleMatchesOnOneRow()
+    {
+        TerminalWidget terminal;
+        terminal.feed(QByteArrayLiteral("alpha alpha alpha\r\nalpha\r\n"));
+        terminal.setSearchQuery(QStringLiteral("alpha"));
+        QCOMPARE(terminal.searchResultCount(), 4);
+        QVERIFY(terminal.findNextSearchResult(false));
+        QCOMPARE(terminal.currentSearchResult(), 1);
+    }
+
+    void searchCacheTracksScreenEdits()
+    {
+        TerminalWidget terminal;
+        terminal.feed(QByteArrayLiteral("alpha\r\nbeta\r\n"));
+        terminal.setSearchQuery(QStringLiteral("alpha"));
+        QCOMPARE(terminal.searchResultCount(), 1);
+
+        terminal.feed(QByteArrayLiteral("\x1b[2J\x1b[H"));
+        QTRY_COMPARE_WITH_TIMEOUT(terminal.searchResultCount(), 0, 1000);
+
+        terminal.feed(QByteArrayLiteral("alpha again\r\n"));
+        QTRY_COMPARE_WITH_TIMEOUT(terminal.searchResultCount(), 1, 1000);
+    }
+};
 
 QTEST_MAIN(TerminalSearchTests)
 #include "terminal_search_test.moc"

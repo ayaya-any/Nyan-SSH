@@ -212,6 +212,24 @@ int main(int argc, char **argv)
         };
         measureSearch(QStringLiteral("needle"), QStringLiteral("Search scan (10% matching rows)"));
         measureSearch(QStringLiteral("payload"), QStringLiteral("Search scan (all rows)"));
+
+        terminal.setSearchQuery(QStringLiteral("payload"));
+        QCoreApplication::processEvents();
+        QVector<double> searchPaintTimes;
+        searchPaintTimes.reserve(30);
+        for (int frame = 0; frame < 30; ++frame) {
+            QElapsedTimer single;
+            single.start();
+            const QImage image = renderWidgetFrame(terminal);
+            searchPaintTimes.append(single.nsecsElapsed() / 1.0e6);
+            Q_UNUSED(image);
+        }
+        out() << "Search-active paint: avg="
+              << QString::number(std::accumulate(searchPaintTimes.cbegin(), searchPaintTimes.cend(), 0.0)
+                                     / searchPaintTimes.size(),
+                                 'f', 2)
+              << " ms, p95=" << QString::number(percentile(searchPaintTimes, 95), 'f', 2)
+              << " ms\n";
     }
 
     // 5. Streaming feed + event-loop paint cadence.

@@ -66,6 +66,12 @@ public:
     QString title() const { return m_title; }
     bool takeTitleChanged(QString *title = nullptr);
     bool takeDirty();
+    struct RowChanges {
+        bool all = false;
+        int trimmedPrefix = 0;
+        QVector<int> rows;
+    };
+    RowChanges takeRowChanges();
     bool takeBell();
     QByteArray takeResponse();
 
@@ -106,6 +112,9 @@ private:
     void ensurePrimaryLines();
     Line &screenLineRef(int screenRow);
     void trimScrollback();
+    void markRowChanged(int absoluteRow);
+    void markRowsChanged(int firstRow, int lastRow);
+    void markAllRowsChanged();
 
     // --- cursor / scrolling -------------------------------------------------
     void setCursor(int row, int col);
@@ -184,6 +193,9 @@ private:
     QString m_title;
     bool m_titleDirty = false;
     bool m_dirty = true;
+    QSet<int> m_changedRows;
+    bool m_allRowsChanged = true;
+    int m_trimmedPrefix = 0;
     bool m_bell = false;
     QByteArray m_response;
 };
