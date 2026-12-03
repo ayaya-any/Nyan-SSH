@@ -94,9 +94,15 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
 
         char buffer[32768];
         ssize_t read = 0;
+        QByteArray received;
+        received.reserve(sizeof(buffer) * 4);
         while ((read = libssh2_channel_read_ex(channel, 0, buffer, sizeof(buffer))) > 0) {
-            emit dataReceived(QByteArray(buffer, static_cast<int>(read)));
+            received.append(buffer, static_cast<int>(read));
+            if (received.size() >= 512 * 1024)
+                break;
         }
+        if (!received.isEmpty())
+            emit dataReceived(received);
 
         if (read < 0 && read != LIBSSH2_ERROR_EAGAIN) {
             disconnectReason = SshConnection::lastErrorText(m_connection.session(),

@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QFile>
 #include <QImage>
 #include <QPainter>
@@ -180,6 +181,13 @@ int main(int argc, char **argv)
             terminal.feed(searchData.mid(offset, chunkBytes));
         QCoreApplication::processEvents();
 
+        terminal.clearSearch();
+        QElapsedTimer coldSearch;
+        coldSearch.start();
+        terminal.setSearchQuery(QStringLiteral("needle"));
+        out() << "Search cold scan (cache build): "
+              << QString::number(coldSearch.nsecsElapsed() / 1.0e6, 'f', 2) << " ms\n";
+
         const auto measureSearch = [&](const QString &query, const QString &label) {
             constexpr int queryCount = 20;
             QVector<double> queryTimes;
@@ -202,7 +210,46 @@ int main(int argc, char **argv)
         measureSearch(QStringLiteral("payload"), QStringLiteral("Search scan (all rows)"));
     }
 
-    // 5. Current logging pattern: write + flush for every chunk.
+    // 5. Streaming feed + event-loop paint cadence.
+    {
+        class PaintCounter : public QObject {
+        public:
+            int count = 0;
+        protected:
+            bool eventFilter(QObject *watched, QEvent *event) override
+            {
+                if (event->type() == QEvent::Paint)
+                    ++count;
+                return QObject::eventFilter(watched, event);
+            }
+        };
+
+        TerminalWidget terminal;
+        terminal.resize(1200, 720);
+        terminal.setScrollbackLimit(5000);
+        terminal.setAttribute(Qt::WA_DontShowOnScreen, true);
+        PaintCounter counter;
+        terminal.installEventFilter(&counter);
+        terminal.show();
+        QCoreApplication::processEvents();
+
+        const QByteArray streamData = data.left(qMin(data.size(), 1024 * 1024));
+        constexpr int streamChunk = 8 * 1024;
+        QElapsedTimer timer;
+        timer.start();
+        for (int offset = 0; offset < streamData.size(); offset += streamChunk) {
+            terminal.feed(streamData.mid(offset, streamChunk));
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+        }
+        const double elapsed = timer.nsecsElapsed() / 1.0e6;
+        out() << "Streaming feed+paint: " << QString::number(elapsed, 'f', 2)
+              << " ms, "
+              << QString::number((streamData.size() / (1024.0 * 1024.0)) / (elapsed / 1000.0),
+                                 'f', 2)
+              << " MiB/s, paints=" << counter.count << "\n";
+    }
+
+    // 6. Current logging pattern: write + flush for every chunk.
     {
         QTemporaryDir dir;
         QFile file(dir.filePath(QStringLiteral("benchmark.log")));

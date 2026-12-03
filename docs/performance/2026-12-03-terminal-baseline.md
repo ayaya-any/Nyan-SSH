@@ -23,50 +23,54 @@
 - Search queries over a 5000-line scrollback containing a match every 10 lines.
 - Log benchmark writes 8 MiB in 32 KiB chunks and flushes after every chunk (current session-log pattern).
 
-## Before / After
+## Results
 
-Baseline and the first optimization were measured with the same workload, three runs each.
-The table shows medians.
+All numbers are medians of 3 runs with the same workload.
 
-| Metric | Baseline | After search map fix | Change |
+| Metric | Baseline | Step 1: match-only maps | Step 2/3: cache + coalesced paint |
 | --- | ---: | ---: | ---: |
-| ANSI parser feed | 97.85 MiB/s | 104.71 MiB/s | noise-level |
-| TerminalWidget feed | 74.62 MiB/s | 79.26 MiB/s | noise-level |
-| Full-screen paint | 12.31 ms | 11.58 ms | noise-level |
-| Search, 10% matching rows | 98.89 ms/query | 40.32 ms/query | -59.2% |
-| Search, all rows | 94.66 ms/query | 51.52 ms/query | -45.6% |
-| Search p95, 10% matching rows | 133.15 ms | 64.57 ms | -51.5% |
-| Search p95, all rows | 123.54 ms | 70.61 ms | -42.8% |
-| Log write + flush/chunk | 1826 MiB/s | 2700 MiB/s | noisy / cache-bound |
+| ANSI parser feed | 97.85 MiB/s | 104.71 MiB/s | 112.91 MiB/s |
+| TerminalWidget feed | 74.62 MiB/s | 79.26 MiB/s | 105.47 MiB/s |
+| Full-screen paint | 12.31 ms | 11.58 ms | 4.26 ms |
+| Search cold scan | 98.89 ms | 40.32 ms | 39.18 ms |
+| Search warm, 10% matching rows | 98.89 ms | 40.32 ms | 1.31 ms |
+| Search warm, all rows | 94.66 ms | 51.52 ms | 4.35 ms |
+| 1 MiB streaming feed+paint | 1521 ms | 1521 ms | 13.76 ms |
+| Paints during 1 MiB stream | 129 | 129 | 1-2 |
+| Log write + flush/chunk | 1826 MiB/s | 2700 MiB/s | 2873 MiB/s |
+
+Note: search cold scan includes building the cached text for all 5000 scrollback lines.
+Warm queries are the interactive typing case and benefit from that cache.
+
+## Completed Optimizations
+
+1. **Match-only search mapping**: build character-to-cell maps only for rows that
+   contain the query and iterate cell vectors directly.
+2. **Unicode-safe cache**: cache per-row line text and invalidate it on feed, resize,
+   reset, scrollback trim and scrollback clear. Chinese wide characters and emoji
+   surrogate pairs remain covered by tests.
+3. **60 FPS render coalescing**: terminal feed schedules a single repaint at a
+   16 ms cadence instead of repainting for every SSH data chunk. Non-streaming UI
+   actions still repaint immediately.
+4. **Worker read batching**: multiple channel reads are combined into one signal per
+   read loop, capped at 512 KiB per batch.
+5. **Paint hot path**: cache the 256-color ANSI palette, skip default backgrounds,
+   and batch same-style/same-color single-width glyph runs into one `drawText` call.
 
 ## Interpretation
 
-1. **Search remains the clearest UI hotspot even after the first fix.** Building the
-   cell-column map only for matching rows cut query time roughly in half, but a warm
-   query still takes 40-70 ms and can cause a noticeable hitch.
-2. **Paint has limited headroom.** At roughly 12 ms per full-screen paint, a sustained
-   60 FPS target leaves only ~4.5 ms for parsing, IPC and other UI work. Additional
-   work per SSH chunk can drop frames.
-3. **Parser/feed throughput is healthy for the tested size.** The remaining cost is
-   mostly rendering, search rescans and update frequency, not ANSI parsing itself.
-4. **Per-chunk log flush is not the first bottleneck on this machine.** The temporary
-   file path is heavily cached; keep buffered logging as a lower-priority optimization
-   and re-measure on the real `%APPDATA%` path if required.
-
-## Completed Optimization
-
-- Search now skips the character-to-cell map for rows that do not contain the query.
-- Matching-row maps iterate the cell vector directly instead of calling `cellAt` for
-  every column and allocating a temporary `QString` for each glyph.
-- Added a Unicode regression test covering Chinese wide characters and emoji surrogate
-  pairs.
+- The streaming case is now bounded by parsing and event-loop cadence rather than
+  full-screen paint per network chunk.
+- Search feels interactive after the first warm-up scan. A cold search over 5000
+  lines still takes about 40 ms, which is acceptable but can be further reduced by
+  caching the cell mapping as well.
+- Full-screen paint now has substantial headroom for additional UI work.
+- The synthetic log path remains cache-bound; buffered logging is still a lower
+  priority unless real `%APPDATA%` measurements show otherwise.
 
 ## Next Optimization Order
 
-1. Search cache/incremental scan: cache per-row text and mapping between keystrokes,
-   invalidating on terminal feed/resize; target sub-20 ms warm-query latency.
-2. Paint: cache resolved ANSI colors, batch same-style glyph runs, and coalesce frames
-   instead of painting every feed iteration.
-3. SSH ingestion: combine multiple channel reads into one worker signal per loop and
-   coalesce UI updates at roughly 60 FPS.
-4. Session logging: buffer writes with periodic flush plus flush-on-close.
+1. Cache per-row cell-column mappings to reduce cold search scans.
+2. Dirty-row or dirty-region terminal repaint to avoid repainting unchanged rows.
+3. Buffer session-log writes with periodic flush plus flush-on-close.
+4. Profile SFTP transfers and large-directory listing if those are user-visible hotspots.

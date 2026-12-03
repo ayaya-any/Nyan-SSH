@@ -238,6 +238,11 @@ TerminalWidget::TerminalWidget(QWidget *parent)
     m_searchRefreshTimer->setInterval(120);
     connect(m_searchRefreshTimer, &QTimer::timeout, this, &TerminalWidget::rebuildSearchMatches);
 
+    m_renderTimer = new QTimer(this);
+    m_renderTimer->setSingleShot(true);
+    m_renderTimer->setInterval(16);
+    connect(m_renderTimer, &QTimer::timeout, this, qOverload<>(&QWidget::update));
+
     m_completionModel.setBuiltInCommands(defaultCompletionCommands());
     m_completionPopup = new QListWidget(this);
     m_completionPopup->setObjectName(QStringLiteral("commandCompletionPopup"));
@@ -263,6 +268,7 @@ TerminalWidget::TerminalWidget(QWidget *parent)
     updateCompletionPopupStyle();
 
     connect(&ui::Theme::instance(), &ui::Theme::changed, this, [this] {
+        m_ansiColorCacheValid = false;
         updateMetrics();
         updateCompletionPopupStyle();
         update();
@@ -299,6 +305,7 @@ void TerminalWidget::recomputeGrid()
         return;
 
     m_screen.resize(columns, rows);
+    m_searchCacheDirty = true;
     m_scrollOffset = qBound(0, m_scrollOffset, m_screen.scrollbackLines());
     emit sizeChanged(columns, rows);
     update();
@@ -311,6 +318,7 @@ void TerminalWidget::feed(const QByteArray &data)
 
     const int previousTotal = m_screen.totalLines();
     m_screen.feed(data);
+    m_searchCacheDirty = true;
 
     QString title;
     if (m_screen.takeTitleChanged(&title)) {
@@ -332,7 +340,7 @@ void TerminalWidget::feed(const QByteArray &data)
     if (!m_searchQuery.isEmpty())
         scheduleSearchRefresh();
     scheduleCompletionRefresh();
-    update();
+    scheduleRender();
 }
 
 void TerminalWidget::setFontFamily(const QString &family)
@@ -361,6 +369,7 @@ void TerminalWidget::setFontSize(int pointSize)
 void TerminalWidget::setScrollbackLimit(int lines)
 {
     m_screen.setMaxScrollback(lines);
+    m_searchCacheDirty = true;
     m_scrollOffset = qBound(0, m_scrollOffset, m_screen.scrollbackLines());
     update();
 }
@@ -373,6 +382,8 @@ void TerminalWidget::setCopyOnSelect(bool enabled)
 void TerminalWidget::resetScreen()
 {
     m_screen.reset();
+    m_searchCacheDirty = true;
+    m_searchLineCache.clear();
     m_scrollOffset = 0;
     m_hasSelection = false;
     m_selecting = false;
@@ -454,6 +465,7 @@ void TerminalWidget::selectAll()
 void TerminalWidget::clearScrollback()
 {
     m_screen.clearScrollback();
+    m_searchCacheDirty = true;
     m_scrollOffset = 0;
     if (!m_searchQuery.isEmpty())
         rebuildSearchMatches();
@@ -501,6 +513,16 @@ void TerminalWidget::clearSearch()
     update();
 }
 
+void TerminalWidget::scheduleRender()
+{
+    if (!m_renderTimer) {
+        update();
+        return;
+    }
+    if (!m_renderTimer->isActive())
+        m_renderTimer->start();
+}
+
 void TerminalWidget::scheduleSearchRefresh()
 {
     if (m_searchRefreshTimer && !m_searchRefreshTimer->isActive())
@@ -529,8 +551,14 @@ void TerminalWidget::rebuildSearchMatches()
         m_searchCaseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
     const int needleLength = needle.size();
     const int total = m_screen.totalLines();
+    if (m_searchCacheDirty || m_searchLineCache.size() != total) {
+        m_searchLineCache.resize(total);
+        for (int row = 0; row < total; ++row)
+            m_searchLineCache[row] = m_screen.lineText(row);
+        m_searchCacheDirty = false;
+    }
     for (int row = 0; row < total; ++row) {
-        const QString text = m_screen.lineText(row);
+        const QString &text = m_searchLineCache.at(row);
         int offset = text.isEmpty() ? -1 : text.indexOf(needle, 0, sensitivity);
         if (offset < 0)
             continue;
@@ -885,16 +913,29 @@ QColor TerminalWidget::resolveColor(quint32 color, bool foreground) const
         return QColor(static_cast<int>((color >> 16) & 0xFF), static_cast<int>((color >> 8) & 0xFF),
                       static_cast<int>(color & 0xFF));
     }
-    const int index = static_cast<int>(color & PaletteColorMask);
-    if (index < 16)
-        return palette.ansi.at(index);
-    if (index < 232) {
-        static const int levels[] = {0, 95, 135, 175, 215, 255};
+    return ansiColors().at(static_cast<size_t>(color & PaletteColorMask));
+}
+
+const std::array<QColor, 256> &TerminalWidget::ansiColors() const
+{
+    if (m_ansiColorCacheValid)
+        return m_ansiColorCache;
+
+    const ui::Palette &palette = ui::Theme::instance().palette();
+    for (int index = 0; index < 16 && index < palette.ansi.size(); ++index)
+        m_ansiColorCache[static_cast<size_t>(index)] = palette.ansi.at(index);
+    static const int levels[] = {0, 95, 135, 175, 215, 255};
+    for (int index = 16; index < 232; ++index) {
         const int n = index - 16;
-        return QColor(levels[n / 36], levels[(n / 6) % 6], levels[n % 6]);
+        m_ansiColorCache[static_cast<size_t>(index)] =
+            QColor(levels[n / 36], levels[(n / 6) % 6], levels[n % 6]);
     }
-    const int gray = 8 + (index - 232) * 10;
-    return QColor(gray, gray, gray);
+    for (int index = 232; index < 256; ++index) {
+        const int gray = 8 + (index - 232) * 10;
+        m_ansiColorCache[static_cast<size_t>(index)] = QColor(gray, gray, gray);
+    }
+    m_ansiColorCacheValid = true;
+    return m_ansiColorCache;
 }
 
 QColor TerminalWidget::blended(const QColor &color, int alpha) const
@@ -971,24 +1012,25 @@ void TerminalWidget::paintEvent(QPaintEvent *)
         if (absoluteRow < 0 || absoluteRow >= m_screen.totalLines())
             continue;
         const qreal y = m_paddingTop + row * m_cellHeight;
+        const QVector<Cell> &rowCells = m_screen.lineAt(absoluteRow);
+        const int cellCount = qMin(columns, static_cast<int>(rowCells.size()));
 
-        for (int col = 0; col < columns; ++col) {
-            const Cell &cell = m_screen.cellAt(absoluteRow, col);
+        for (int col = 0; col < cellCount; ++col) {
+            const Cell &cell = rowCells.at(col);
             if (cell.width == 0)
                 continue;
-            QColor background = resolveColor(cell.bg, false);
-            QColor foreground = resolveColor(cell.fg, true);
+            QColor background = palette.terminalBackground;
             if (cell.flags & Inverse)
-                std::swap(background, foreground);
-            if (cell.flags & Hidden)
-                foreground = background;
+                background = resolveColor(cell.fg, true);
+            else if (cell.bg != DefaultColor)
+                background = resolveColor(cell.bg, false);
             const int width = qMax(1, static_cast<int>(cell.width));
             if (background != palette.terminalBackground) {
                 painter.fillRect(QRectF(m_paddingLeft + col * m_cellWidth, y,
                                         width * m_cellWidth, m_cellHeight),
                                  background);
             }
-            if (col + width - 1 < columns && width == 2)
+            if (col + width - 1 < cellCount && width == 2)
                 ++col;
         }
 
@@ -1014,14 +1056,58 @@ void TerminalWidget::paintEvent(QPaintEvent *)
             painter.fillRect(matchRect.intersected(contentRect), blended(color, current ? 135 : 75));
         }
 
-        int currentStyle = -1;
-        for (int col = 0; col < columns; ++col) {
-            const Cell &cell = m_screen.cellAt(absoluteRow, col);
+        const auto fontForStyle = [this](int style) -> const QFont & {
+            switch (style) {
+            case 1:
+                return m_boldFont;
+            case 2:
+                return m_italicFont;
+            case 3:
+                return m_boldItalicFont;
+            default:
+                return m_baseFont;
+            }
+        };
+
+        int runStyle = -1;
+        QColor runColor;
+        QString textRun;
+        textRun.reserve(64);
+        int runColumns = 0;
+        bool runUnderline = false;
+        bool runStrike = false;
+        qreal runX = 0.0;
+        const auto flushRun = [&] {
+            if (textRun.isEmpty())
+                return;
+            painter.setFont(fontForStyle(runStyle));
+            painter.setPen(runColor);
+            painter.drawText(QPointF(runX, y + m_ascent), textRun);
+            if (runUnderline) {
+                painter.setPen(QPen(runColor, 1.0));
+                painter.drawLine(QPointF(runX, y + m_cellHeight - 2.0),
+                                 QPointF(runX + runColumns * m_cellWidth,
+                                         y + m_cellHeight - 2.0));
+            }
+            if (runStrike) {
+                painter.setPen(QPen(runColor, 1.0));
+                painter.drawLine(QPointF(runX, y + m_cellHeight * 0.55),
+                                 QPointF(runX + runColumns * m_cellWidth,
+                                         y + m_cellHeight * 0.55));
+            }
+            textRun.clear();
+            runColumns = 0;
+        };
+
+        for (int col = 0; col < cellCount; ++col) {
+            const Cell &cell = rowCells.at(col);
             if (cell.width == 0 || cell.ch == 0)
                 continue;
             const int width = qMax(1, static_cast<int>(cell.width));
-            QColor foreground = resolveColor(cell.fg, true);
-            QColor background = resolveColor(cell.bg, false);
+            QColor foreground = cell.fg == DefaultColor ? palette.terminalForeground
+                                                        : resolveColor(cell.fg, true);
+            QColor background = cell.bg == DefaultColor ? palette.terminalBackground
+                                                        : resolveColor(cell.bg, false);
             if (cell.flags & Inverse)
                 std::swap(foreground, background);
             if (cell.flags & Dim)
@@ -1034,42 +1120,46 @@ void TerminalWidget::paintEvent(QPaintEvent *)
                 style |= 1;
             if (cell.flags & Italic)
                 style |= 2;
-            if (style != currentStyle) {
-                switch (style) {
-                case 1:
-                    painter.setFont(m_boldFont);
-                    break;
-                case 2:
-                    painter.setFont(m_italicFont);
-                    break;
-                case 3:
-                    painter.setFont(m_boldItalicFont);
-                    break;
-                default:
-                    painter.setFont(m_baseFont);
-                    break;
-                }
-                currentStyle = style;
-            }
-
-            painter.setPen(foreground);
+            const bool underline = cell.flags & Underline;
+            const bool strike = cell.flags & Strike;
             const qreal x = m_paddingLeft + col * m_cellWidth;
-            const QString character = QString::fromUcs4(&cell.ch, 1);
-            painter.drawText(QPointF(x, y + m_ascent), character);
 
-            if (cell.flags & Underline) {
-                painter.setPen(QPen(foreground, 1.0));
-                painter.drawLine(QPointF(x, y + m_cellHeight - 2.0),
-                                 QPointF(x + width * m_cellWidth, y + m_cellHeight - 2.0));
+            if (width != 1 || cell.ch > 0xFFFF) {
+                flushRun();
+                painter.setFont(fontForStyle(style));
+                painter.setPen(foreground);
+                painter.drawText(QPointF(x, y + m_ascent), QString::fromUcs4(&cell.ch, 1));
+                if (underline) {
+                    painter.setPen(QPen(foreground, 1.0));
+                    painter.drawLine(QPointF(x, y + m_cellHeight - 2.0),
+                                     QPointF(x + width * m_cellWidth, y + m_cellHeight - 2.0));
+                }
+                if (strike) {
+                    painter.setPen(QPen(foreground, 1.0));
+                    painter.drawLine(QPointF(x, y + m_cellHeight * 0.55),
+                                     QPointF(x + width * m_cellWidth, y + m_cellHeight * 0.55));
+                }
+                if (width == 2)
+                    ++col;
+                continue;
             }
-            if (cell.flags & Strike) {
-                painter.setPen(QPen(foreground, 1.0));
-                painter.drawLine(QPointF(x, y + m_cellHeight * 0.55),
-                                 QPointF(x + width * m_cellWidth, y + m_cellHeight * 0.55));
+
+            if (!textRun.isEmpty()
+                && (style != runStyle || foreground != runColor || underline != runUnderline
+                    || strike != runStrike)) {
+                flushRun();
             }
-            if (width == 2)
-                ++col;
+            if (textRun.isEmpty()) {
+                runStyle = style;
+                runColor = foreground;
+                runUnderline = underline;
+                runStrike = strike;
+                runX = x;
+            }
+            textRun.append(QChar(static_cast<char16_t>(cell.ch)));
+            ++runColumns;
         }
+        flushRun();
     }
 
     if (m_scrollOffset == 0 && m_screen.cursorVisible()) {

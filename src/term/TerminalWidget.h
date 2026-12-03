@@ -5,6 +5,8 @@
 
 #include <QWidget>
 
+#include <array>
+
 class QTimer;
 class QListWidget;
 
@@ -97,6 +99,7 @@ private:
     bool hasSelection() const;
     QString selectedText() const;
     QColor resolveColor(quint32 color, bool foreground) const;
+    const std::array<QColor, 256> &ansiColors() const;
     QColor blended(const QColor &color, int alpha) const;
     int selectionRowAt(int y) const;
     int selectionColumnAt(int x) const;
@@ -104,6 +107,7 @@ private:
     void showTerminalMenu(const QPoint &globalPosition);
     void rebuildSearchMatches();
     void scheduleSearchRefresh();
+    void scheduleRender();
     void scrollToCurrentSearchMatch();
     void notifySearchResults();
     QString textBeforeCursor() const;
@@ -145,6 +149,7 @@ private:
 
     QTimer *m_blinkTimer = nullptr;
     QTimer *m_searchRefreshTimer = nullptr;
+    QTimer *m_renderTimer = nullptr;
     QTimer *m_completionRefreshTimer = nullptr;
     bool m_cursorOn = true;
     bool m_focused = false;
@@ -153,8 +158,12 @@ private:
     QString m_searchQuery;
     bool m_searchCaseSensitive = false;
     QVector<SearchMatch> m_searchMatches;
+    QVector<QString> m_searchLineCache;
+    bool m_searchCacheDirty = true;
     int m_searchCurrent = -1;
 
+    mutable std::array<QColor, 256> m_ansiColorCache;
+    mutable bool m_ansiColorCacheValid = false;
     CommandCompletionModel m_completionModel;
     QListWidget *m_completionPopup = nullptr;
     QString m_suppressedCompletionPrefix;

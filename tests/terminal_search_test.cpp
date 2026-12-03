@@ -59,7 +59,19 @@ private slots:
         terminal.setSearchQuery(QStringLiteral("😀"));
         QCOMPARE(terminal.searchResultCount(), 2);
     }
-};
+
+    void searchCacheInvalidatedByOutput()
+    {
+        TerminalWidget terminal;
+        terminal.resize(800, 480);
+        terminal.show();
+        terminal.feed(QByteArrayLiteral("alpha\r\n"));
+        terminal.setSearchQuery(QStringLiteral("alpha"));
+        QCOMPARE(terminal.searchResultCount(), 1);
+
+        terminal.feed(QByteArrayLiteral("alpha again\r\n"));
+        QTRY_COMPARE_WITH_TIMEOUT(terminal.searchResultCount(), 2, 1000);
+    }};
 
 QTEST_MAIN(TerminalSearchTests)
 #include "terminal_search_test.moc"
