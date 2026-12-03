@@ -2,9 +2,9 @@
 
 #include "core/AppSettings.h"
 #include "core/SessionProfile.h"
+#include "core/SessionLogWriter.h"
 #include "core/SshTypes.h"
 
-#include <QFile>
 #include <QWidget>
 
 class QLabel;
@@ -130,7 +130,8 @@ private:
     bool m_cancelledInteractive = false;
     int m_reconnectAttempt = 0;
     QTimer *m_reconnectTimer = nullptr;
-    QFile m_logFile;
+    SessionLogWriter m_logWriter;
+    QTimer *m_logFlushTimer = nullptr;
     bool m_logging = false;
 
     QLabel *m_statusDot = nullptr;

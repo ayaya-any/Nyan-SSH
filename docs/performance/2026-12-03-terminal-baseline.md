@@ -37,7 +37,8 @@ All numbers are medians of 3 runs with the same workload.
 | Search warm, all rows | 94.66 ms | 51.52 ms | 4.35 ms |
 | 1 MiB streaming feed+paint | 1521 ms | 1521 ms | 13.76 ms |
 | Paints during 1 MiB stream | 129 | 129 | 1-2 |
-| Log write + flush/chunk | 1826 MiB/s | 2700 MiB/s | 2873 MiB/s |
+| Log write + flush/chunk | 1826 MiB/s | 2700 MiB/s | 1773 MiB/s |
+| Log buffered write | n/a | n/a | 2383 MiB/s |
 
 Note: search cold scan includes building the cached text for all 5000 scrollback lines.
 Warm queries are the interactive typing case and benefit from that cache.
@@ -56,6 +57,8 @@ Warm queries are the interactive typing case and benefit from that cache.
    read loop, capped at 512 KiB per batch.
 5. **Paint hot path**: cache the 256-color ANSI palette, skip default backgrounds,
    and batch same-style/same-color single-width glyph runs into one `drawText` call.
+6. **Buffered session logs**: use a dedicated writer with a 64 KiB block buffer,
+   a 1-second flush timer, and final flush-on-close instead of write+flush per chunk.
 
 ## Interpretation
 
@@ -65,12 +68,12 @@ Warm queries are the interactive typing case and benefit from that cache.
   lines still takes about 40 ms, which is acceptable but can be further reduced by
   caching the cell mapping as well.
 - Full-screen paint now has substantial headroom for additional UI work.
-- The synthetic log path remains cache-bound; buffered logging is still a lower
-  priority unless real `%APPDATA%` measurements show otherwise.
+- Session logs now write in 64 KiB blocks and flush once per second/on close,
+  reducing write/flush syscalls. Synthetic temp-file throughput is cache-bound;
+  real-disk I/O should be measured separately if needed.
 
 ## Next Optimization Order
 
-1. Cache per-row cell-column mappings to reduce cold search scans.
-2. Dirty-row or dirty-region terminal repaint to avoid repainting unchanged rows.
-3. Buffer session-log writes with periodic flush plus flush-on-close.
-4. Profile SFTP transfers and large-directory listing if those are user-visible hotspots.
+1. Cache per-row character-to-cell mappings to reduce cold search scans.
+2. Implement dirty-row or dirty-region repaint for small terminal updates.
+3. Profile SFTP large-file transfers and large-directory listing.

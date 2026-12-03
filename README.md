@@ -226,6 +226,7 @@ python -m pip install paramiko
 | `nyan_command_completion_test` | 命令前缀/模糊匹配、历史排序与去重、首词提取、结果上限 |
 | `nyan_terminal_completion_test` | Tab 弹出/接受、方向键选择、无候选回退、备用屏幕禁用、参数补全回退、历史记录 |
 | `nyan_terminal_search_test` | 终端查找、大小写、循环跳转与无匹配状态 |
+| `nyan_session_log_test` | 日志缓冲、阈值写入、关闭落盘与错误处理 |
 | `nyan_smoke` | libssh2 密码认证、PTY shell、SFTP 列表/下载/上传（密码与公钥两种认证） |
 | `nyan_ssh_worker_test` | 主机密钥交互回调、密码认证、keyboard-interactive 两轮问答、密码失败后自动回退、Shell 读写、线程退出 |
 | `nyan_sftp_worker_test` | SFTP 建目录、上传、下载、重命名、递归删除 |

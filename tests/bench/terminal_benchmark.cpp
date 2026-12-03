@@ -4,6 +4,7 @@
 //   nyan_terminal_bench [--mb 8] [--chunk-kb 32] [--frames 120]
 
 #include "term/TerminalScreen.h"
+#include "core/SessionLogWriter.h"
 #include "term/TerminalWidget.h"
 
 #include <QApplication>
@@ -266,6 +267,22 @@ int main(int argc, char **argv)
         }
     }
 
+    // 7. Buffered session-log writer.
+    {
+        QTemporaryDir dir;
+        nyan::SessionLogWriter writer;
+        QString error;
+        if (writer.open(dir.filePath(QStringLiteral("benchmark-buffered.log")), &error)) {
+            QElapsedTimer timer;
+            timer.start();
+            for (int offset = 0; offset < data.size(); offset += chunkBytes) {
+                writer.append(data.mid(offset, qMin(chunkBytes, data.size() - offset)), &error);
+            }
+            writer.close(&error);
+            reportThroughput(QStringLiteral("Log buffered write"), data.size(),
+                             timer.nsecsElapsed() / 1.0e6);
+        }
+    }
     out().flush();
     return 0;
 }

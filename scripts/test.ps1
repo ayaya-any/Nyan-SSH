@@ -84,6 +84,7 @@ try {
     Invoke-Test 'command completion model' (Join-Path $buildDir 'nyan_command_completion_test.exe') @()
     Invoke-Test 'terminal command completion' (Join-Path $buildDir 'nyan_terminal_completion_test.exe') @()
     Invoke-Test 'terminal search' (Join-Path $buildDir 'nyan_terminal_search_test.exe') @()
+    Invoke-Test 'session log writer' (Join-Path $buildDir 'nyan_session_log_test.exe') @()
     Invoke-Test 'ssh backend smoke' (Join-Path $buildDir 'nyan_smoke.exe') @(
         '--host', '127.0.0.1', '--port', "$Port", '--user', 'nyan', '--password', 'nyan123',
         '--fingerprint', $fingerprint)

@@ -86,6 +86,8 @@ qt_add_library(nyan_core STATIC
     src/core/HostKeyStore.h
     src/core/SecretStore.cpp
     src/core/SecretStore.h
+    src/core/SessionLogWriter.cpp
+    src/core/SessionLogWriter.h
     src/core/SessionProfile.cpp
     src/core/SessionProfile.h
     src/core/SessionStore.cpp
@@ -237,6 +239,11 @@ if(NYAN_BUILD_TESTS)
     target_link_libraries(nyan_ssh_worker_test PRIVATE nyan_core)
     set_target_properties(nyan_ssh_worker_test PROPERTIES WIN32_EXECUTABLE OFF)
     nyan_copy_openssl_runtime(nyan_ssh_worker_test)
+
+    qt_add_executable(nyan_session_log_test tests/session_log_test.cpp)
+    target_link_libraries(nyan_session_log_test PRIVATE nyan_core Qt6::Test)
+    set_target_properties(nyan_session_log_test PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_session_log_test)
 
     qt_add_executable(nyan_terminal_bench tests/bench/terminal_benchmark.cpp)
     target_link_libraries(nyan_terminal_bench PRIVATE nyan_ui)

@@ -63,6 +63,19 @@ SessionTab::SessionTab(const SessionProfile &profile, SessionStore *sessions, Ho
     connect(m_latencyProbe, &LatencyProbe::latencyChanged, this, &SessionTab::updateLatency);
     connect(&Theme::instance(), &Theme::changed, this, [this] { updateLatency(m_latencyMs); });
 
+    m_logFlushTimer = new QTimer(this);
+    m_logFlushTimer->setInterval(1000);
+    connect(m_logFlushTimer, &QTimer::timeout, this, [this] {
+        if (!m_logging)
+            return;
+        QString error;
+        if (!m_logWriter.flush(&error)) {
+            stopSessionLog();
+            emit notify(QStringLiteral("会话日志刷新失败，已停止记录：%1").arg(error),
+                        QString());
+        }
+    });
+
     m_reconnectTimer = new QTimer(this);
     m_reconnectTimer->setSingleShot(true);
     connect(m_reconnectTimer, &QTimer::timeout, this, [this] {
@@ -1027,9 +1040,9 @@ void SessionTab::startSessionLog(bool automatic)
     const QString id = m_profile.id.left(8);
     const QString fileName = QStringLiteral("%1-%2-%3-%4.log")
                                  .arg(stamp, sanitize(m_profile.host), sanitize(m_profile.username), id);
-    m_logFile.setFileName(directory.filePath(fileName));
-    if (!m_logFile.open(QIODevice::WriteOnly | QIODevice::Append)) {
-        emit notify(QStringLiteral("无法写入会话日志：%1").arg(m_logFile.errorString()), QString());
+    QString error;
+    if (!m_logWriter.open(directory.filePath(fileName), &error)) {
+        emit notify(error, QString());
         return;
     }
 
@@ -1040,9 +1053,13 @@ void SessionTab::startSessionLog(bool automatic)
                                "# Note: raw terminal output, including ANSI escape sequences.\n\n")
                                .arg(m_profile.subtitle(),
                                     QDateTime::currentDateTime().toString(Qt::ISODate));
-    m_logFile.write(header.toUtf8());
-    m_logFile.flush();
+    if (!m_logWriter.append(header.toUtf8(), &error) || !m_logWriter.flush(&error)) {
+        m_logWriter.close();
+        emit notify(error, QString());
+        return;
+    }
     m_logging = true;
+    m_logFlushTimer->start();
     if (m_logButton) {
         m_logButton->setIconName(QStringLiteral("stop"));
         m_logButton->setToolTip(QStringLiteral("正在记录会话日志，点击停止"));
@@ -1050,7 +1067,7 @@ void SessionTab::startSessionLog(bool automatic)
     }
     if (!automatic)
         emit notify(QStringLiteral("开始记录会话日志：%1")
-                        .arg(QDir::toNativeSeparators(m_logFile.fileName())),
+                        .arg(QDir::toNativeSeparators(m_logWriter.path())),
                     QString());
 }
 
@@ -1058,12 +1075,17 @@ void SessionTab::stopSessionLog()
 {
     if (!m_logging)
         return;
-    m_logFile.write(QStringLiteral("\n\n# Session closed: %1\n")
-                        .arg(QDateTime::currentDateTime().toString(Qt::ISODate))
-                        .toUtf8());
-    m_logFile.flush();
-    m_logFile.close();
+    if (m_logFlushTimer)
+        m_logFlushTimer->stop();
+    QString error;
+    m_logWriter.append(QStringLiteral("\n\n# Session closed: %1\n")
+                           .arg(QDateTime::currentDateTime().toString(Qt::ISODate))
+                           .toUtf8(),
+                       &error);
+    m_logWriter.close(&error);
     m_logging = false;
+    if (!error.isEmpty())
+        emit notify(QStringLiteral("关闭会话日志时出错：%1").arg(error), QString());
     if (m_logButton) {
         m_logButton->setIconName(QStringLiteral("file-text"));
         m_logButton->setToolTip(QStringLiteral("记录会话日志"));
@@ -1089,13 +1111,11 @@ void SessionTab::appendSessionLog(const QByteArray &data)
 {
     if (!m_logging || data.isEmpty())
         return;
-    if (m_logFile.write(data) != data.size()) {
-        const QString error = m_logFile.errorString();
+    QString error;
+    if (!m_logWriter.append(data, &error)) {
         stopSessionLog();
         emit notify(QStringLiteral("会话日志写入失败，已停止记录：%1").arg(error), QString());
-        return;
     }
-    m_logFile.flush();
 }
 
 void SessionTab::setSearchVisible(bool visible)
