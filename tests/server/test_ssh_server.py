@@ -25,6 +25,7 @@ CLIENT_KEY_PATH = Path(__file__).resolve().parent / "client_rsa.key"
 CLIENT_KEY_PUB = Path(__file__).resolve().parent / "client_rsa.pub"
 USER = "nyan"
 PASSWORD = "nyan123"
+USER_2FA = "nyan-2fa"
 AUTHORIZED_CLIENT_KEY = None
 
 
@@ -259,6 +260,7 @@ class ShellSession:
 class Server(paramiko.ServerInterface):
     def __init__(self) -> None:
         self.shell = None
+        self.keyboard_user = ""
         self.exec_commands: dict[int, str] = {}
         self.subsystems: dict[int, str] = {}
         self.shell_channels: dict[int, bool] = {}
@@ -278,8 +280,29 @@ class Server(paramiko.ServerInterface):
             return paramiko.AUTH_SUCCESSFUL
         return paramiko.AUTH_FAILED
 
+    def check_auth_interactive(self, username: str, submethods: str):
+        print(f"[server] keyboard-interactive start user={username}", flush=True)
+        if username not in (USER, USER_2FA):
+            return paramiko.AUTH_FAILED
+        self.keyboard_user = username
+        query = paramiko.InteractiveQuery()
+        query.add_prompt("Password: ", False)
+        query.add_prompt("Verification code: ", True)
+        return query
+
+    def check_auth_interactive_response(self, responses):
+        print(f"[server] keyboard-interactive response user={self.keyboard_user}", flush=True)
+        if (
+            self.keyboard_user in (USER, USER_2FA)
+            and len(responses) == 2
+            and responses[0] == PASSWORD
+            and responses[1] == "654321"
+        ):
+            return paramiko.AUTH_SUCCESSFUL
+        return paramiko.AUTH_FAILED
+
     def get_allowed_auths(self, username: str) -> str:
-        return "password,publickey"
+        return "password,publickey,keyboard-interactive"
 
     def check_channel_request(self, kind: str, chanid: int) -> int:
         if kind == "session":

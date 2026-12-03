@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(NyanSSH VERSION 0.1.1 LANGUAGES C CXX)
+project(NyanSSH VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -90,6 +90,8 @@ qt_add_library(nyan_core STATIC
     src/core/SessionProfile.h
     src/core/SessionStore.cpp
     src/core/SessionStore.h
+    src/core/SshConfigFile.cpp
+    src/core/SshConfigFile.h
     src/core/SftpTypes.cpp
     src/core/SftpTypes.h
     src/core/SftpWorker.cpp
@@ -102,6 +104,8 @@ qt_add_library(nyan_core STATIC
     src/core/SshWorker.h
     src/term/TerminalScreen.cpp
     src/term/TerminalScreen.h
+    src/term/CommandCompletion.cpp
+    src/term/CommandCompletion.h
 )
 target_include_directories(nyan_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(nyan_core PUBLIC Qt6::Core Qt6::Gui libssh2::libssh2 OpenSSL::Crypto)
@@ -124,6 +128,8 @@ qt_add_library(nyan_ui STATIC
     src/ui/FilePanel.h
     src/ui/Icons.cpp
     src/ui/Icons.h
+    src/ui/ImportSshConfigDialog.cpp
+    src/ui/ImportSshConfigDialog.h
     src/ui/LatencyProbe.cpp
     src/ui/LatencyProbe.h
     src/ui/MainWindow.cpp
@@ -199,6 +205,21 @@ if(NYAN_BUILD_TESTS)
     target_link_libraries(nyan_ui_integration PRIVATE nyan_ui Qt6::Test)
     set_target_properties(nyan_ui_integration PROPERTIES WIN32_EXECUTABLE OFF)
     nyan_copy_openssl_runtime(nyan_ui_integration)
+
+    qt_add_executable(nyan_terminal_search_test tests/terminal_search_test.cpp)
+    target_link_libraries(nyan_terminal_search_test PRIVATE nyan_ui Qt6::Test)
+    set_target_properties(nyan_terminal_search_test PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_terminal_search_test)
+
+    qt_add_executable(nyan_command_completion_test tests/command_completion_test.cpp)
+    target_link_libraries(nyan_command_completion_test PRIVATE nyan_core Qt6::Test)
+    set_target_properties(nyan_command_completion_test PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_command_completion_test)
+
+    qt_add_executable(nyan_terminal_completion_test tests/terminal_completion_test.cpp)
+    target_link_libraries(nyan_terminal_completion_test PRIVATE nyan_ui Qt6::Test)
+    set_target_properties(nyan_terminal_completion_test PROPERTIES WIN32_EXECUTABLE OFF)
+    nyan_copy_openssl_runtime(nyan_terminal_completion_test)
 
     qt_add_executable(nyan_dialog_probe tests/dialog_probe.cpp)
     target_link_libraries(nyan_dialog_probe PRIVATE nyan_ui)

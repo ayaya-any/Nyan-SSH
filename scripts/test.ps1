@@ -14,6 +14,18 @@ $buildDir = Join-Path $root "build\$Configuration"
 $serverScript = Join-Path $root 'tests\server\test_ssh_server.py'
 $serverProcess = $null
 
+function Test-SshPort([int]$Port) {
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $client.Connect('127.0.0.1', $Port)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Dispose()
+    }
+}
+
 if (-not $SkipBuild) {
     & (Join-Path $PSScriptRoot 'build.ps1') -Configuration $Configuration -QtRoot $QtRoot `
         -OpenSslRoot $OpenSslRoot -AllowQt610:$AllowQt610 -SkipTests
@@ -29,7 +41,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Python paramiko is required: python -m pip install paramiko"
 }
 
-$listening = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+$listening = Test-SshPort $Port
 if (-not $listening) {
     $log = Join-Path $root 'tests\server\server.log'
     $errLog = Join-Path $root 'tests\server\server.err.log'
@@ -37,10 +49,10 @@ if (-not $listening) {
         -RedirectStandardOutput $log -RedirectStandardError $errLog -PassThru -WindowStyle Hidden
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {
-        if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) { break }
+        if (Test-SshPort $Port) { break }
         Start-Sleep -Milliseconds 250
     }
-    if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
+    if (-not (Test-SshPort $Port)) {
         throw "Test SSH server failed to start; see tests/server/server.err.log"
     }
 }
@@ -69,13 +81,20 @@ function Invoke-Test([string]$name, [string]$exe, [string[]]$arguments) {
 
 try {
     Invoke-Test 'unit tests' (Join-Path $buildDir 'nyan_tests.exe') @('-txt')
+    Invoke-Test 'command completion model' (Join-Path $buildDir 'nyan_command_completion_test.exe') @()
+    Invoke-Test 'terminal command completion' (Join-Path $buildDir 'nyan_terminal_completion_test.exe') @()
+    Invoke-Test 'terminal search' (Join-Path $buildDir 'nyan_terminal_search_test.exe') @()
     Invoke-Test 'ssh backend smoke' (Join-Path $buildDir 'nyan_smoke.exe') @(
         '--host', '127.0.0.1', '--port', "$Port", '--user', 'nyan', '--password', 'nyan123',
         '--fingerprint', $fingerprint)
     Invoke-Test 'ssh public-key smoke' (Join-Path $buildDir 'nyan_smoke.exe') @(
         '--host', '127.0.0.1', '--port', "$Port", '--user', 'nyan', '--key', $keyPath,
         '--fingerprint', $fingerprint)
-    Invoke-Test 'ssh worker' (Join-Path $buildDir 'nyan_ssh_worker_test.exe') @()
+    Invoke-Test 'ssh worker' (Join-Path $buildDir 'nyan_ssh_worker_test.exe') @('--port', "$Port")
+    Invoke-Test 'ssh worker keyboard-interactive' (Join-Path $buildDir 'nyan_ssh_worker_test.exe') @(
+        '--kbdint', '--port', "$Port")
+    Invoke-Test 'ssh worker password-to-keyboard fallback' (Join-Path $buildDir 'nyan_ssh_worker_test.exe') @(
+        '--fallback', '--port', "$Port")
     Invoke-Test 'sftp worker' (Join-Path $buildDir 'nyan_sftp_worker_test.exe') @(
         '--fingerprint', $fingerprint)
     Invoke-Test 'file panel integration' (Join-Path $buildDir 'nyan_ui_integration.exe') @(

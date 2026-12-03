@@ -1,10 +1,12 @@
 #pragma once
 
+#include "term/CommandCompletion.h"
 #include "term/TerminalScreen.h"
 
 #include <QWidget>
 
 class QTimer;
+class QListWidget;
 
 namespace nyan::term {
 
@@ -30,6 +32,16 @@ public:
     void clearScrollback();
     void scrollToBottom();
 
+    void setSearchQuery(const QString &query, bool caseSensitive = false);
+    bool findNextSearchResult(bool backward = false);
+    void clearSearch();
+    int searchResultCount() const { return static_cast<int>(m_searchMatches.size()); }
+    int currentSearchResult() const { return m_searchCurrent; }
+
+    /// Overrides the built-in command list used by the completion popup.  The
+    /// session history remains additive and is never cleared here.
+    void setCompletionCommands(const QStringList &commands);
+
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 
@@ -40,6 +52,8 @@ signals:
     void bell();
     void responseData(const QByteArray &data);
     void fontSizeChangeRequested(int pointSize);
+    void searchRequested();
+    void searchResultsChanged(int currentIndex, int total);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -54,6 +68,7 @@ protected:
     void wheelEvent(QWheelEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
+    bool focusNextPrevChild(bool next) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
     void leaveEvent(QEvent *event) override;
 
@@ -61,6 +76,18 @@ private:
     struct SelectionPoint {
         int row = 0;
         int col = 0;
+    };
+
+    struct SearchMatch {
+        int row = 0;
+        int startColumn = 0;
+        int columnCount = 0;
+    };
+
+    struct CommandContext {
+        bool valid = false;
+        bool promptDetected = false;
+        QString prefix;
     };
 
     void updateMetrics();
@@ -75,6 +102,22 @@ private:
     int selectionColumnAt(int x) const;
     void applyScroll(int deltaLines);
     void showTerminalMenu(const QPoint &globalPosition);
+    void rebuildSearchMatches();
+    void scheduleSearchRefresh();
+    void scrollToCurrentSearchMatch();
+    void notifySearchResults();
+    QString textBeforeCursor() const;
+    QString currentInputLine() const;
+    CommandContext currentCommandContext() const;
+    void scheduleCompletionRefresh();
+    void refreshCompletionPopup(bool force);
+    bool showCompletionPopup(bool force);
+    bool acceptCompletion(int index);
+    void moveCompletionSelection(int delta);
+    void hideCompletionPopup();
+    void recordCurrentCommand();
+    void updateCompletionPopupGeometry();
+    void updateCompletionPopupStyle();
 
     TerminalScreen m_screen;
     QFont m_baseFont;
@@ -101,9 +144,20 @@ private:
     bool m_mouseDragged = false;
 
     QTimer *m_blinkTimer = nullptr;
+    QTimer *m_searchRefreshTimer = nullptr;
+    QTimer *m_completionRefreshTimer = nullptr;
     bool m_cursorOn = true;
     bool m_focused = false;
     QString m_lastTitle;
+
+    QString m_searchQuery;
+    bool m_searchCaseSensitive = false;
+    QVector<SearchMatch> m_searchMatches;
+    int m_searchCurrent = -1;
+
+    CommandCompletionModel m_completionModel;
+    QListWidget *m_completionPopup = nullptr;
+    QString m_suppressedCompletionPrefix;
 };
 
 } // namespace nyan::term

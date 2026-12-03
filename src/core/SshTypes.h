@@ -19,6 +19,7 @@ enum class AuthType {
     Password,
     PublicKey,
     KeyboardInteractive,
+    Agent,
 };
 
 struct SshEndpoint {
@@ -43,6 +44,8 @@ struct SshConfig {
     QString terminalType = QStringLiteral("xterm-256color");
     int cols = 100;
     int rows = 30;
+    int keepAliveSeconds = 60;
+    QString agentIdentityPath;
 
     SshEndpoint endpoint() const { return {host, port, username}; }
 };

@@ -29,12 +29,18 @@ void AppSettings::load()
     showHiddenFiles = settings.value(QStringLiteral("files/showHidden"), false).toBool();
     confirmOnExit = settings.value(QStringLiteral("app/confirmExit"), true).toBool();
     autoOpenFilePanel = settings.value(QStringLiteral("app/autoOpenFilePanel"), false).toBool();
+    autoReconnect = settings.value(QStringLiteral("connection/autoReconnect"), true).toBool();
+    maxReconnectAttempts = settings.value(QStringLiteral("connection/maxReconnectAttempts"), 5).toInt();
+    keepAliveSeconds = settings.value(QStringLiteral("connection/keepAliveSeconds"), 60).toInt();
+    autoSessionLog = settings.value(QStringLiteral("app/autoSessionLog"), false).toBool();
     lastLocalDirectory = settings.value(QStringLiteral("files/lastLocalDirectory")).toString();
     lastTerminalFontFamily = settings.value(QStringLiteral("terminal/lastFontFamily")).toString();
 
     terminalFontSize = qBound(7, terminalFontSize, 32);
     scrollbackLines = qBound(500, scrollbackLines, 100000);
     windowOpacity = qBound(55, windowOpacity, 100);
+    keepAliveSeconds = qBound(0, keepAliveSeconds, 3600);
+    maxReconnectAttempts = qBound(0, maxReconnectAttempts, 20);
 }
 
 void AppSettings::save()
@@ -54,6 +60,10 @@ void AppSettings::save()
     settings.setValue(QStringLiteral("files/showHidden"), showHiddenFiles);
     settings.setValue(QStringLiteral("app/confirmExit"), confirmOnExit);
     settings.setValue(QStringLiteral("app/autoOpenFilePanel"), autoOpenFilePanel);
+    settings.setValue(QStringLiteral("connection/autoReconnect"), autoReconnect);
+    settings.setValue(QStringLiteral("connection/maxReconnectAttempts"), maxReconnectAttempts);
+    settings.setValue(QStringLiteral("connection/keepAliveSeconds"), keepAliveSeconds);
+    settings.setValue(QStringLiteral("app/autoSessionLog"), autoSessionLog);
     settings.setValue(QStringLiteral("files/lastLocalDirectory"), lastLocalDirectory);
     settings.setValue(QStringLiteral("terminal/lastFontFamily"), lastTerminalFontFamily);
     settings.sync();

@@ -4,6 +4,7 @@
 #include "ui/ConnectionDialog.h"
 #include "ui/Dialogs.h"
 #include "ui/Icons.h"
+#include "ui/ImportSshConfigDialog.h"
 #include "ui/MaterialWidgets.h"
 #include "ui/SessionTab.h"
 #include "ui/SessionWindow.h"
@@ -350,6 +351,7 @@ void MainWindow::buildUi()
     connect(moreButton, &QAbstractButton::clicked, this, [this, moreButton] {
         QMenu menu(this);
         QAction *newAction = menu.addAction(QStringLiteral("新建连接"));
+        QAction *importAction = menu.addAction(QStringLiteral("导入 SSH 配置…"));
         QAction *settingsAction = menu.addAction(QStringLiteral("设置"));
         menu.addSeparator();
         QAction *aboutAction = menu.addAction(QStringLiteral("关于 Nyan SSH"));
@@ -357,6 +359,8 @@ void MainWindow::buildUi()
         QAction *chosen = menu.exec(moreButton->mapToGlobal(QPoint(0, moreButton->height())));
         if (chosen == newAction)
             newConnectionDialog();
+        else if (chosen == importAction)
+            importSshConfig();
         else if (chosen == settingsAction)
             showSettings();
         else if (chosen == aboutAction)
@@ -397,6 +401,8 @@ void MainWindow::buildUi()
     connect(newShortcut, &QShortcut::activated, this, &MainWindow::newConnectionDialog);
     auto *settingsShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma), this);
     connect(settingsShortcut, &QShortcut::activated, this, &MainWindow::showSettings);
+    auto *importShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+I")), this);
+    connect(importShortcut, &QShortcut::activated, this, &MainWindow::importSshConfig);
     auto *sidebarShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_B), this);
     connect(sidebarShortcut, &QShortcut::activated, this, &MainWindow::toggleSidebar);
     auto *popOutShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")), this);
@@ -782,6 +788,27 @@ void MainWindow::newConnectionDialog()
     openConnection(profile, false);
 }
 
+void MainWindow::importSshConfig()
+{
+    ImportSshConfigDialog dialog(this, SshConfigFile::defaultPath(), m_sessions.profiles());
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const QVector<SessionProfile> imported = dialog.profilesToImport();
+    if (imported.isEmpty())
+        return;
+    for (const SessionProfile &profile : imported)
+        m_sessions.upsert(profile);
+
+    QString error;
+    if (!m_sessions.save(&error)) {
+        showSnackbar(error);
+        return;
+    }
+    refreshLibrary();
+    showSnackbar(QStringLiteral("已从 SSH 配置导入 %1 个会话").arg(imported.size()));
+}
+
 void MainWindow::editProfile(const QString &id)
 {
     SessionProfile *profile = m_sessions.find(id);
@@ -869,7 +896,8 @@ void MainWindow::showAbout()
                      QStringLiteral("Nyan SSH %1\n\n"
                                     "Material 风格 + VS2026 配色的 SSH 客户端。\n"
                                     "CMake · Qt %2 · C++20 · libssh2 · OpenSSL\n\n"
-                                    "功能：xterm 终端、SFTP 文件管理、会话记忆、"
+                                    "功能：xterm 终端、SFTP 文件管理、SSH Agent / 2FA、"
+                                    "保活与自动重连、SSH 配置导入、终端查找、命令补全、会话日志、"
                                     "DPAPI 凭据加密与自动登录。")
                          .arg(QApplication::applicationVersion(), QString::fromLatin1(qVersion())),
                      QStringLiteral("关闭"));

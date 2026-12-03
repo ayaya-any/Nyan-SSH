@@ -115,7 +115,8 @@ int main(int argc, char **argv)
 
     out() << "connecting to " << host << ":" << port << " as " << user << "...\n";
     out().flush();
-    if (!connection.connect(config, expectedFingerprint, callback, &error))
+    if (!connection.connect(config, expectedFingerprint, callback,
+                            SshConnection::KeyboardInteractiveCallback{}, &error))
         return fail(error);
     if (expectedFingerprint.isEmpty() && !promptSeen)
         return fail(QStringLiteral("unknown host key callback was not called"));
@@ -136,7 +137,8 @@ int main(int argc, char **argv)
     // the same topology here instead of sharing the interactive session.
     SshConnection sftpConnection;
     const auto acceptKnownHost = [](const QString &, const QString &, const QString &) { return true; };
-    if (!sftpConnection.connect(config, connection.hostKeyInfo().fingerprint, acceptKnownHost, &error))
+    if (!sftpConnection.connect(config, connection.hostKeyInfo().fingerprint, acceptKnownHost,
+                                SshConnection::KeyboardInteractiveCallback{}, &error))
         return fail(QStringLiteral("sftp connection: %1").arg(error));
 
     LIBSSH2_SFTP *sftp = sftpConnection.openSftp(&error);

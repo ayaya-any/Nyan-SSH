@@ -5,6 +5,8 @@
 
 #include <QDateTime>
 
+class QSpinBox;
+
 namespace nyan::ui {
 
 class ConnectionDialog : public MDialog {
@@ -39,6 +41,8 @@ private:
     MTextField *m_password = nullptr;
     MTextField *m_keyPath = nullptr;
     MTextField *m_passphrase = nullptr;
+    QSpinBox *m_keepAlive = nullptr;
+    QWidget *m_agentSection = nullptr;
     MButton *m_browseKey = nullptr;
     MSegmentedControl *m_auth = nullptr;
     MSwitch *m_remember = nullptr;

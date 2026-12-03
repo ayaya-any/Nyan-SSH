@@ -1,5 +1,6 @@
 #include "ui/SessionTab.h"
 
+#include "core/AppPaths.h"
 #include "core/HostKeyStore.h"
 #include "core/SessionStore.h"
 #include "core/SshWorker.h"
@@ -14,11 +15,16 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMetaObject>
+#include <QRegularExpression>
+#include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QThread>
@@ -56,6 +62,16 @@ SessionTab::SessionTab(const SessionProfile &profile, SessionStore *sessions, Ho
     m_latencyProbe->setEndpoint(m_profile.host, static_cast<quint16>(m_profile.port));
     connect(m_latencyProbe, &LatencyProbe::latencyChanged, this, &SessionTab::updateLatency);
     connect(&Theme::instance(), &Theme::changed, this, [this] { updateLatency(m_latencyMs); });
+
+    m_reconnectTimer = new QTimer(this);
+    m_reconnectTimer->setSingleShot(true);
+    connect(m_reconnectTimer, &QTimer::timeout, this, [this] {
+        if (m_destroying || m_userDisconnect || !m_settings || !m_settings->autoReconnect)
+            return;
+        ++m_reconnectAttempt;
+        startWorker();
+    });
+
     updateLatency(-1);
     updateTitle();
     updateToolbar();
@@ -64,6 +80,8 @@ SessionTab::SessionTab(const SessionProfile &profile, SessionStore *sessions, Ho
 SessionTab::~SessionTab()
 {
     m_destroying = true;
+    cancelReconnect();
+    stopSessionLog();
     if (m_latencyProbe) {
         m_latencyProbe->stop();
         m_latencyProbe = nullptr;
@@ -160,6 +178,11 @@ void SessionTab::buildUi()
     });
     toolbarLayout->addWidget(m_popoutButton);
 
+    m_logButton = new MIconButton(QStringLiteral("file-text"), QStringLiteral("记录会话日志"), toolbar);
+    m_logButton->setButtonSize(30);
+    connect(m_logButton, &QAbstractButton::clicked, this, &SessionTab::toggleSessionLog);
+    toolbarLayout->addWidget(m_logButton);
+
     m_reconnectButton = new MIconButton(QStringLiteral("refresh"), QStringLiteral("重新连接"), toolbar);
     m_reconnectButton->setButtonSize(30);
     connect(m_reconnectButton, &QAbstractButton::clicked, this, [this] {
@@ -182,6 +205,38 @@ void SessionTab::buildUi()
     hairline->setObjectName(QStringLiteral("hairline"));
     hairline->setFixedHeight(1);
     root->addWidget(hairline);
+
+    // Terminal search bar ---------------------------------------------------
+    m_searchBar = new QWidget;
+    m_searchBar->setObjectName(QStringLiteral("terminalSearchBar"));
+    auto *searchLayout = new QHBoxLayout(m_searchBar);
+    searchLayout->setContentsMargins(14, 5, 14, 5);
+    searchLayout->setSpacing(6);
+    m_searchField = new MTextField(QStringLiteral("查找"), QStringLiteral("search"));
+    m_searchField->setPlaceholder(QStringLiteral("输入要查找的文本，Enter 查找下一个"));
+    m_searchField->setMinimumWidth(260);
+    searchLayout->addWidget(m_searchField, 1);
+    m_searchStatus = new QLabel(QStringLiteral("0 / 0"));
+    m_searchStatus->setFont(Theme::instance().uiFont(8.5, QFont::DemiBold));
+    m_searchStatus->setProperty("role", QStringLiteral("muted"));
+    m_searchStatus->setMinimumWidth(64);
+    m_searchStatus->setAlignment(Qt::AlignCenter);
+    searchLayout->addWidget(m_searchStatus);
+    m_searchPrevious = new MIconButton(QStringLiteral("chevron-up"), QStringLiteral("上一个匹配"),
+                                       m_searchBar);
+    m_searchPrevious->setButtonSize(28);
+    m_searchPrevious->setEnabled(false);
+    searchLayout->addWidget(m_searchPrevious);
+    m_searchNext = new MIconButton(QStringLiteral("chevron-down"), QStringLiteral("下一个匹配"),
+                                   m_searchBar);
+    m_searchNext->setButtonSize(28);
+    m_searchNext->setEnabled(false);
+    searchLayout->addWidget(m_searchNext);
+    m_searchClose = new MIconButton(QStringLiteral("close"), QStringLiteral("关闭查找"), m_searchBar);
+    m_searchClose->setButtonSize(28);
+    searchLayout->addWidget(m_searchClose);
+    m_searchBar->hide();
+    root->addWidget(m_searchBar);
 
     // Stack -----------------------------------------------------------------
     m_stack = new QStackedWidget;
@@ -272,6 +327,26 @@ void SessionTab::buildUi()
         m_terminal->setFontSize(size);
         emit termFontSizeChanged(size);
     });
+    connect(m_terminal, &term::TerminalWidget::searchRequested, this,
+            [this] { setSearchVisible(true); });
+    connect(m_terminal, &term::TerminalWidget::searchResultsChanged, this,
+            &SessionTab::updateSearchStatus);
+    connect(m_searchField, &MTextField::textChanged, this, [this](const QString &text) {
+        m_terminal->setSearchQuery(text, false);
+    });
+    connect(m_searchField, &MTextField::returnPressed, this,
+            [this] { m_terminal->findNextSearchResult(false); });
+    connect(m_searchPrevious, &QAbstractButton::clicked, this,
+            [this] { m_terminal->findNextSearchResult(true); });
+    connect(m_searchNext, &QAbstractButton::clicked, this,
+            [this] { m_terminal->findNextSearchResult(false); });
+    connect(m_searchClose, &QAbstractButton::clicked, this, [this] { setSearchVisible(false); });
+    auto *findShortcut = new QShortcut(QKeySequence::Find, this);
+    findShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(findShortcut, &QShortcut::activated, this, [this] { setSearchVisible(true); });
+    auto *escapeSearchShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchBar);
+    escapeSearchShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(escapeSearchShortcut, &QShortcut::activated, this, [this] { setSearchVisible(false); });
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         setState(m_state, m_stateDetail);
         update();
@@ -318,6 +393,12 @@ void SessionTab::start()
         return;
     }
 
+    cancelReconnect();
+    m_reconnectAttempt = 0;
+    m_userDisconnect = false;
+    m_authFailure = false;
+    m_cancelledInteractive = false;
+
     if (m_profile.auth == AuthType::Password && m_effectivePassword.isEmpty()) {
         if (!promptForSecret(false, QString(), QStringList())) {
             showErrorPage(QStringLiteral("需要密码"),
@@ -339,6 +420,9 @@ SshConfig SessionTab::buildConfig() const
     config.privateKeyPath = m_profile.privateKeyPath;
     config.passphrase = m_effectivePassphrase;
     config.terminalType = QStringLiteral("xterm-256color");
+    config.keepAliveSeconds = m_profile.keepAliveSeconds >= 0
+                                  ? m_profile.keepAliveSeconds
+                                  : (m_settings ? m_settings->keepAliveSeconds : 60);
     if (m_terminal) {
         config.cols = m_terminal->screen().columns();
         config.rows = m_terminal->screen().rows();
@@ -350,6 +434,9 @@ void SessionTab::startWorker()
 {
     if (m_destroying)
         return;
+    cancelReconnect();
+    m_authFailure = false;
+    m_cancelledInteractive = false;
     if (m_filePanel && m_filePanel->isVisible())
         closeFilePanelSession();
     cleanupWorker();
@@ -367,13 +454,24 @@ void SessionTab::startWorker()
                     return;
                 if (state == SshState::Connecting || state == SshState::Authenticating) {
                     setPage(Page::Connecting);
-                    setConnectingText(detail);
-                    setState(state, detail);
+                    const QString message =
+                        m_reconnectAttempt > 0
+                            ? QStringLiteral("%1（自动重连 %2/%3）")
+                                  .arg(detail)
+                                  .arg(m_reconnectAttempt)
+                                  .arg(m_settings ? m_settings->maxReconnectAttempts : 0)
+                            : detail;
+                    setConnectingText(message);
+                    setState(state, message);
                 } else if (state == SshState::Connected) {
                     m_everConnected = true;
+                    m_reconnectAttempt = 0;
+                    m_authFailure = false;
                     setPage(Page::Terminal);
                     m_terminal->setFocus(Qt::OtherFocusReason);
                     setState(state, detail);
+                    if (m_settings && m_settings->autoSessionLog && !m_logging)
+                        startSessionLog(true);
                     if (m_settings && m_settings->autoOpenFilePanel)
                         setFilePanelVisible(true);
                 } else if (state == SshState::Failed) {
@@ -381,15 +479,26 @@ void SessionTab::startWorker()
                     if (!m_everConnected) {
                         showErrorPage(QStringLiteral("连接失败"), detail);
                     }
+                    if (!m_authFailure)
+                        scheduleReconnect(detail);
                 } else if (state == SshState::Disconnecting) {
                     setState(state, detail);
                 } else if (state == SshState::Disconnected) {
                     setState(state, detail);
                     closeFilePanelSession();
-                    if (m_everConnected) {
+                    if (m_userDisconnect || m_destroying) {
+                        stopSessionLog();
+                    } else if (m_authFailure) {
+                        stopSessionLog();
+                        if (!m_everConnected)
+                            showErrorPage(QStringLiteral("认证失败"), detail);
+                    } else if (!scheduleReconnect(detail)) {
+                        stopSessionLog();
+                    }
+                    if (m_everConnected && !m_authFailure) {
                         m_terminal->setFocus(Qt::OtherFocusReason);
                         emit notify(QStringLiteral("连接已断开：%1").arg(detail), QString());
-                    } else {
+                    } else if (!m_authFailure && !m_reconnectTimer->isActive()) {
                         showErrorPage(QStringLiteral("连接已断开"), detail);
                     }
                 }
@@ -398,6 +507,11 @@ void SessionTab::startWorker()
     connect(m_worker, &SshWorker::hostKeyPrompt, this,
             [this](const QString &keyType, const QString &fingerprint, const QString &expectedKey) {
                 handleHostKeyPrompt(keyType, fingerprint, expectedKey);
+            });
+    connect(m_worker, &SshWorker::keyboardInteractivePrompt, this,
+            [this](const QString &name, const QString &instruction, const QStringList &prompts,
+                   const QByteArray &echoMasks, const QStringList &prefills) {
+                handleKeyboardInteractivePrompt(name, instruction, prompts, echoMasks, prefills);
             });
     connect(m_worker, &SshWorker::connected, this,
             [this](const QString &keyType, const QString &fingerprint) {
@@ -413,6 +527,7 @@ void SessionTab::startWorker()
             return;
         if (m_stack->currentWidget() != m_terminalPage)
             setPage(Page::Terminal);
+        appendSessionLog(data);
         m_terminal->feed(data);
     });
     connect(m_worker, &SshWorker::authenticationFailed, this,
@@ -445,7 +560,8 @@ void SessionTab::startWorker()
     m_securityButton->setVisible(false);
     m_connectedFingerprint.clear();
     m_connectedKeyType.clear();
-    m_terminal->resetScreen();
+    if (!m_everConnected)
+        m_terminal->resetScreen();
     m_oscTitle.clear();
     updateTitle();
 
@@ -466,6 +582,7 @@ void SessionTab::cleanupWorker()
     if (worker) {
         worker->requestStop();
         worker->respondHostKey(false);
+        worker->respondKeyboardInteractive(false, {});
     }
 
     if (thread) {
@@ -528,6 +645,9 @@ void SessionTab::disconnectSession()
 {
     if (!m_worker)
         return;
+    m_userDisconnect = true;
+    cancelReconnect();
+    stopSessionLog();
     m_worker->requestStop();
     setState(SshState::Disconnecting, QStringLiteral("正在断开连接"));
 }
@@ -607,6 +727,10 @@ void SessionTab::updateToolbar()
     const bool busy = m_state == SshState::Connecting || m_state == SshState::Authenticating
                       || m_state == SshState::Disconnecting;
     m_sftpButton->setEnabled(connected);
+    if (m_logButton) {
+        m_logButton->setEnabled(connected || m_logging);
+        m_logButton->setActive(m_logging);
+    }
     m_reconnectButton->setEnabled(!busy);
     m_disconnectButton->setEnabled(connected || busy);
     m_sftpButton->setActive(isFilePanelVisible());
@@ -666,12 +790,59 @@ void SessionTab::handleHostKeyPrompt(const QString &keyType, const QString &fing
         m_worker->respondHostKey(true);
 }
 
+void SessionTab::handleKeyboardInteractivePrompt(const QString &name, const QString &instruction,
+                                                 const QStringList &prompts,
+                                                 const QByteArray &echoMasks,
+                                                 const QStringList &prefills)
+{
+    SshWorker *worker = m_worker;
+    if (m_destroying || !worker) {
+        if (worker)
+            worker->respondKeyboardInteractive(false, {});
+        return;
+    }
+
+    m_cancelledInteractive = false;
+    KeyboardInteractiveDialog dialog(this, m_profile.subtitle(), name, instruction, prompts,
+                                     echoMasks, prefills);
+    if (dialog.exec() == QDialog::Accepted) {
+        if (m_worker == worker)
+            worker->respondKeyboardInteractive(true, dialog.answers());
+    } else {
+        m_cancelledInteractive = true;
+        if (m_worker == worker)
+            worker->respondKeyboardInteractive(false, {});
+    }
+}
+
 void SessionTab::handleAuthenticationFailed(const QStringList &methods, const QString &message)
 {
     if (m_destroying)
         return;
     if (m_promptingSecret)
         return;
+
+    m_authFailure = true;
+    cancelReconnect();
+
+    if (m_cancelledInteractive) {
+        m_cancelledInteractive = false;
+        showErrorPage(QStringLiteral("认证已取消"), message);
+        setState(SshState::Failed, message);
+        return;
+    }
+
+    if (m_profile.auth == AuthType::KeyboardInteractive) {
+        showErrorPage(QStringLiteral("认证失败"), message);
+        setState(SshState::Failed, message);
+        return;
+    }
+
+    if (m_profile.auth == AuthType::Agent) {
+        showErrorPage(QStringLiteral("SSH Agent 认证失败"), message);
+        setState(SshState::Failed, message);
+        return;
+    }
 
     if (!m_everConnected) {
         showErrorPage(QStringLiteral("认证失败"), message);
@@ -779,6 +950,183 @@ void SessionTab::closeFilePanelSession()
     m_filePanel->hide();
     m_sftpButton->setActive(false);
     updateToolbar();
+}
+
+bool SessionTab::scheduleReconnect(const QString &reason)
+{
+    if (m_destroying || m_userDisconnect || m_authFailure || !m_settings
+        || !m_settings->autoReconnect || m_settings->maxReconnectAttempts <= 0) {
+        return false;
+    }
+    if (m_reconnectTimer->isActive())
+        return true;
+    if (m_reconnectAttempt >= m_settings->maxReconnectAttempts) {
+        const QString message =
+            QStringLiteral("自动重连已停止：已尝试 %1 次。%2")
+                .arg(m_reconnectAttempt)
+                .arg(reason);
+        if (m_everConnected)
+            emit notify(message, QString());
+        else
+            showErrorPage(QStringLiteral("连接失败"), message);
+        return false;
+    }
+
+    static constexpr int delays[] = {2, 4, 8, 16, 30};
+    const int delaySeconds = delays[qMin(m_reconnectAttempt, 4)];
+    const QString message = QStringLiteral("连接已断开，%1 秒后自动重连（%2/%3）：%4")
+                                .arg(delaySeconds)
+                                .arg(m_reconnectAttempt + 1)
+                                .arg(m_settings->maxReconnectAttempts)
+                                .arg(reason);
+    setState(SshState::Failed, message);
+    if (!m_everConnected)
+        showErrorPage(QStringLiteral("连接中断，等待重试"), message);
+    m_reconnectTimer->start(delaySeconds * 1000);
+    return true;
+}
+
+void SessionTab::cancelReconnect()
+{
+    if (m_reconnectTimer)
+        m_reconnectTimer->stop();
+}
+
+void SessionTab::resetReconnect()
+{
+    cancelReconnect();
+    m_reconnectAttempt = 0;
+    m_userDisconnect = false;
+    m_authFailure = false;
+    m_cancelledInteractive = false;
+}
+
+void SessionTab::startSessionLog(bool automatic)
+{
+    if (m_logging || m_destroying)
+        return;
+
+    QDir directory(AppPaths::logsDir());
+    if (!directory.exists() && !directory.mkpath(QStringLiteral("."))) {
+        emit notify(QStringLiteral("无法创建会话日志目录：%1")
+                        .arg(QDir::toNativeSeparators(directory.absolutePath())),
+                    QString());
+        return;
+    }
+
+    auto sanitize = [](QString text) {
+        text.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]+")), QStringLiteral("_"));
+        while (text.startsWith(QLatin1Char('_')))
+            text.remove(0, 1);
+        while (text.endsWith(QLatin1Char('_')))
+            text.chop(1);
+        return text.isEmpty() ? QStringLiteral("session") : text.left(80);
+    };
+
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString id = m_profile.id.left(8);
+    const QString fileName = QStringLiteral("%1-%2-%3-%4.log")
+                                 .arg(stamp, sanitize(m_profile.host), sanitize(m_profile.username), id);
+    m_logFile.setFileName(directory.filePath(fileName));
+    if (!m_logFile.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        emit notify(QStringLiteral("无法写入会话日志：%1").arg(m_logFile.errorString()), QString());
+        return;
+    }
+
+    const QString header = QStringLiteral(
+                               "# Nyan SSH session log\n"
+                               "# Target: %1\n"
+                               "# Started: %2\n"
+                               "# Note: raw terminal output, including ANSI escape sequences.\n\n")
+                               .arg(m_profile.subtitle(),
+                                    QDateTime::currentDateTime().toString(Qt::ISODate));
+    m_logFile.write(header.toUtf8());
+    m_logFile.flush();
+    m_logging = true;
+    if (m_logButton) {
+        m_logButton->setIconName(QStringLiteral("stop"));
+        m_logButton->setToolTip(QStringLiteral("正在记录会话日志，点击停止"));
+        m_logButton->setActive(true);
+    }
+    if (!automatic)
+        emit notify(QStringLiteral("开始记录会话日志：%1")
+                        .arg(QDir::toNativeSeparators(m_logFile.fileName())),
+                    QString());
+}
+
+void SessionTab::stopSessionLog()
+{
+    if (!m_logging)
+        return;
+    m_logFile.write(QStringLiteral("\n\n# Session closed: %1\n")
+                        .arg(QDateTime::currentDateTime().toString(Qt::ISODate))
+                        .toUtf8());
+    m_logFile.flush();
+    m_logFile.close();
+    m_logging = false;
+    if (m_logButton) {
+        m_logButton->setIconName(QStringLiteral("file-text"));
+        m_logButton->setToolTip(QStringLiteral("记录会话日志"));
+        m_logButton->setActive(false);
+    }
+}
+
+void SessionTab::toggleSessionLog()
+{
+    if (m_logging) {
+        stopSessionLog();
+        emit notify(QStringLiteral("会话日志已停止"), QString());
+        return;
+    }
+    if (m_state != SshState::Connected) {
+        emit notify(QStringLiteral("请先建立 SSH 连接"), QString());
+        return;
+    }
+    startSessionLog(false);
+}
+
+void SessionTab::appendSessionLog(const QByteArray &data)
+{
+    if (!m_logging || data.isEmpty())
+        return;
+    if (m_logFile.write(data) != data.size()) {
+        const QString error = m_logFile.errorString();
+        stopSessionLog();
+        emit notify(QStringLiteral("会话日志写入失败，已停止记录：%1").arg(error), QString());
+        return;
+    }
+    m_logFile.flush();
+}
+
+void SessionTab::setSearchVisible(bool visible)
+{
+    if (!m_searchBar || !m_searchField || !m_terminal)
+        return;
+    if (visible) {
+        m_searchBar->show();
+        m_searchField->lineEdit()->setFocus(Qt::ShortcutFocusReason);
+        if (!m_searchField->text().isEmpty())
+            m_searchField->lineEdit()->selectAll();
+    } else {
+        m_searchBar->hide();
+        m_searchField->setText(QString());
+        m_terminal->clearSearch();
+        m_terminal->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void SessionTab::updateSearchStatus(int currentIndex, int total)
+{
+    if (!m_searchStatus)
+        return;
+    if (total <= 0)
+        m_searchStatus->setText(QStringLiteral("0 / 0"));
+    else
+        m_searchStatus->setText(QStringLiteral("%1 / %2").arg(currentIndex + 1).arg(total));
+    if (m_searchPrevious)
+        m_searchPrevious->setEnabled(total > 0);
+    if (m_searchNext)
+        m_searchNext->setEnabled(total > 0);
 }
 
 } // namespace nyan::ui

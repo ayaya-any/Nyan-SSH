@@ -4,8 +4,11 @@
 #include "core/SessionProfile.h"
 #include "core/SessionStore.h"
 #include "core/SftpTypes.h"
+#include "core/SshConfigFile.h"
 #include "term/TerminalScreen.h"
 
+#include <QDir>
+#include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -36,6 +39,7 @@ private slots:
         profile.username = QStringLiteral("nyan");
         profile.setPassword(QStringLiteral("secret"), true);
         profile.autoLogin = true;
+        profile.keepAliveSeconds = 120;
 
         const QJsonObject object = profile.toJson();
         QVERIFY(!object.value(QStringLiteral("password")).toString().isEmpty());
@@ -44,6 +48,7 @@ private slots:
         QCOMPARE(restored.password(), QStringLiteral("secret"));
         QCOMPARE(restored.displayName(), QStringLiteral("测试"));
         QCOMPARE(restored.port, quint16(2222));
+        QCOMPARE(restored.keepAliveSeconds, 120);
 
         profile.setPassword(QStringLiteral("not-persisted"), false);
         QVERIFY(profile.toJson().value(QStringLiteral("password")).toString().isEmpty());
@@ -60,6 +65,10 @@ private slots:
         settings.windowOpacity = 72;
         settings.backgroundImage = QStringLiteral("C:\\wallpaper.png");
         settings.sidebarCollapsed = true;
+        settings.autoReconnect = false;
+        settings.maxReconnectAttempts = 9;
+        settings.keepAliveSeconds = 120;
+        settings.autoSessionLog = true;
         settings.save();
 
         AppSettings loaded(path);
@@ -67,11 +76,76 @@ private slots:
         QCOMPARE(loaded.windowOpacity, 72);
         QCOMPARE(loaded.backgroundImage, QStringLiteral("C:\\wallpaper.png"));
         QCOMPARE(loaded.sidebarCollapsed, true);
+        QCOMPARE(loaded.autoReconnect, false);
+        QCOMPARE(loaded.maxReconnectAttempts, 9);
+        QCOMPARE(loaded.keepAliveSeconds, 120);
+        QCOMPARE(loaded.autoSessionLog, true);
 
         settings.windowOpacity = 10;
         settings.save();
         loaded.load();
         QCOMPARE(loaded.windowOpacity, 55);
+    }
+
+    void authTypesRoundTrip()
+    {
+        for (const AuthType type : {AuthType::Password, AuthType::PublicKey,
+                                    AuthType::KeyboardInteractive, AuthType::Agent}) {
+            SessionProfile profile;
+            profile.host = QStringLiteral("example.com");
+            profile.username = QStringLiteral("nyan");
+            profile.auth = type;
+            const SessionProfile restored = SessionProfile::fromJson(profile.toJson());
+            QVERIFY(restored.auth == type);
+        }
+    }
+
+    void sshConfigImport()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("conf.d")));
+
+        QFile extra(dir.filePath(QStringLiteral("conf.d/extra.conf")));
+        QVERIFY(extra.open(QIODevice::WriteOnly | QIODevice::Text));
+        extra.write("Host staging\n"
+                    "  HostName staging.example.com\n"
+                    "  User baseuser\n"
+                    "Host prod\n"
+                    "  HostName 10.0.0.10\n"
+                    "  User deploy\n"
+                    "  Port 2222\n");
+        extra.close();
+
+        QFile config(dir.filePath(QStringLiteral("config")));
+        QVERIFY(config.open(QIODevice::WriteOnly | QIODevice::Text));
+        config.write("ServerAliveInterval 45\n"
+                     "Host prod\n"
+                     "  HostName 10.0.0.10\n"
+                     "  User deploy\n"
+                     "  Port 2222\n"
+                     "  IdentityFile ~/.ssh/id_ed25519\n"
+                     "Host *.internal !blocked\n"
+                     "  HostName wildcard.internal\n"
+                     "Include conf.d/*.conf\n");
+        config.close();
+
+        QString error;
+        const QVector<SshConfigHost> hosts = SshConfigFile::parse(config.fileName(), &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(hosts.size(), 2);
+
+        const SshConfigHost &prod = hosts.first();
+        QCOMPARE(prod.hostName, QStringLiteral("10.0.0.10"));
+        QCOMPARE(prod.user, QStringLiteral("deploy"));
+        QCOMPARE(prod.port, quint16(2222));
+        QCOMPARE(prod.keepAliveSeconds, 45);
+        QCOMPARE(prod.identityFile,
+                 QDir::homePath() + QStringLiteral("/.ssh/id_ed25519"));
+
+        const SshConfigHost &staging = hosts.last();
+        QCOMPARE(staging.hostName, QStringLiteral("staging.example.com"));
+        QCOMPARE(staging.user, QStringLiteral("baseuser"));
     }
 
     void storeRoundTrip()

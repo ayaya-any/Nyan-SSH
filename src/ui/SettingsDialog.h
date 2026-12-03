@@ -27,10 +27,14 @@ private:
     QComboBox *m_fontFamily = nullptr;
     QSpinBox *m_fontSize = nullptr;
     QSpinBox *m_scrollback = nullptr;
+    QSpinBox *m_keepAlive = nullptr;
+    QSpinBox *m_reconnectAttempts = nullptr;
     MSwitch *m_copyOnSelect = nullptr;
     MSwitch *m_confirmDelete = nullptr;
     MSwitch *m_showHidden = nullptr;
     MSwitch *m_autoOpenPanel = nullptr;
+    MSwitch *m_autoReconnect = nullptr;
+    MSwitch *m_autoSessionLog = nullptr;
     MSwitch *m_confirmExit = nullptr;
 };
 

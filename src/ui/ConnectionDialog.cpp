@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSpinBox>
 #include <QTimer>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -160,16 +161,22 @@ ConnectionDialog::ConnectionDialog(QWidget *parent, Mode mode, const SessionProf
     auto *authRow = new QHBoxLayout;
     authRow->setSpacing(12);
     authRow->addWidget(sectionLabel(QStringLiteral("认证方式")));
-    m_auth = new MSegmentedControl({QStringLiteral("密码"), QStringLiteral("密钥")});
-    m_auth->setFixedWidth(200);
+    m_auth = new MSegmentedControl({QStringLiteral("密码"), QStringLiteral("密钥"),
+                                    QStringLiteral("SSH Agent")});
+    m_auth->setFixedWidth(310);
     authRow->addWidget(m_auth);
     authRow->addStretch();
-    authRow->addWidget(sectionLabel(QStringLiteral("标识颜色")));
+    contentLayout()->addLayout(authRow);
+
+    auto *colorRow = new QHBoxLayout;
+    colorRow->setSpacing(12);
+    colorRow->addWidget(sectionLabel(QStringLiteral("标识颜色")));
     m_colorDots = new ColorDots;
     m_colorDots->setColor(m_profile.color);
     m_colorDots->colorChanged = [this](const QString &color) { m_profile.color = color; };
-    authRow->addWidget(m_colorDots);
-    contentLayout()->addLayout(authRow);
+    colorRow->addWidget(m_colorDots);
+    colorRow->addStretch();
+    contentLayout()->addLayout(colorRow);
 
     // Password section -------------------------------------------------------
     m_passwordSection = new QWidget;
@@ -180,6 +187,12 @@ ConnectionDialog::ConnectionDialog(QWidget *parent, Mode mode, const SessionProf
     m_password->setPasswordMode(true);
     m_password->setPlaceholder(QStringLiteral("保存后下次自动登录"));
     passwordLayout->addWidget(m_password);
+    auto *keyboardHint =
+        new QLabel(QStringLiteral("如果服务器要求 2FA / 动态口令，会在此密码之后自动进入键盘交互认证。"));
+    keyboardHint->setWordWrap(true);
+    keyboardHint->setProperty("role", QStringLiteral("muted"));
+    keyboardHint->setFont(Theme::instance().uiFont(8.5));
+    passwordLayout->addWidget(keyboardHint);
     contentLayout()->addWidget(m_passwordSection);
 
     // Key section ------------------------------------------------------------
@@ -202,6 +215,23 @@ ConnectionDialog::ConnectionDialog(QWidget *parent, Mode mode, const SessionProf
     m_passphrase->setPasswordMode(true);
     keyLayout->addWidget(m_passphrase);
     contentLayout()->addWidget(m_keySection);
+
+    // SSH agent section -----------------------------------------------------
+    m_agentSection = new QWidget;
+    auto *agentLayout = new QVBoxLayout(m_agentSection);
+    agentLayout->setContentsMargins(0, 0, 0, 0);
+    agentLayout->setSpacing(6);
+    auto *agentTitle = new QLabel(QStringLiteral("使用系统 SSH Agent"));
+    agentTitle->setFont(Theme::instance().uiFont(9.5, QFont::Medium));
+    auto *agentHint = new QLabel(
+        QStringLiteral("从 Windows OpenSSH Agent（ssh-add）或 SSH_AUTH_SOCK 中已加载的密钥完成认证。"
+                       "私钥始终留在 Agent 内，不会写入 Nyan SSH 配置。"));
+    agentHint->setWordWrap(true);
+    agentHint->setProperty("role", QStringLiteral("muted"));
+    agentHint->setFont(Theme::instance().uiFont(8.5));
+    agentLayout->addWidget(agentTitle);
+    agentLayout->addWidget(agentHint);
+    contentLayout()->addWidget(m_agentSection);
 
     // Login preferences ------------------------------------------------------
     auto *optionsRow = new QHBoxLayout;
@@ -229,6 +259,29 @@ ConnectionDialog::ConnectionDialog(QWidget *parent, Mode mode, const SessionProf
     autoLayout->addWidget(m_autoLogin);
     optionsRow->addWidget(m_autoLoginRow, 1);
     contentLayout()->addLayout(optionsRow);
+
+    auto *keepAliveRow = new QHBoxLayout;
+    keepAliveRow->setSpacing(12);
+    auto *keepAliveText = new QVBoxLayout;
+    keepAliveText->setSpacing(2);
+    auto *keepAliveTitle = new QLabel(QStringLiteral("会话保活"));
+    keepAliveTitle->setFont(Theme::instance().uiFont(9, QFont::Medium));
+    auto *keepAliveHint =
+        new QLabel(QStringLiteral("跟随设置使用全局值；0 表示对此会话关闭保活"));
+    keepAliveHint->setProperty("role", QStringLiteral("muted"));
+    keepAliveHint->setFont(Theme::instance().uiFont(8.5));
+    keepAliveText->addWidget(keepAliveTitle);
+    keepAliveText->addWidget(keepAliveHint);
+    keepAliveRow->addLayout(keepAliveText, 1);
+    m_keepAlive = new QSpinBox;
+    m_keepAlive->setRange(-1, 3600);
+    m_keepAlive->setSingleStep(10);
+    m_keepAlive->setValue(m_profile.keepAliveSeconds);
+    m_keepAlive->setSpecialValueText(QStringLiteral("跟随设置"));
+    m_keepAlive->setSuffix(QStringLiteral(" 秒"));
+    m_keepAlive->setFixedWidth(132);
+    keepAliveRow->addWidget(m_keepAlive);
+    contentLayout()->addLayout(keepAliveRow);
 
     m_saveRow = new QWidget;
     auto *saveLayout = new QHBoxLayout(m_saveRow);
@@ -299,7 +352,9 @@ void ConnectionDialog::populate()
     m_host->setText(m_profile.host);
     m_port->setText(QString::number(m_profile.port));
     m_username->setText(m_profile.username);
-    if (m_profile.auth == AuthType::PublicKey) {
+    if (m_profile.auth == AuthType::Agent) {
+        m_auth->setCurrentIndex(2, false);
+    } else if (m_profile.auth == AuthType::PublicKey) {
         m_auth->setCurrentIndex(1, false);
         m_keyPath->setText(m_profile.privateKeyPath);
         m_passphrase->setText(m_profile.passphrase());
@@ -309,15 +364,18 @@ void ConnectionDialog::populate()
     }
     m_remember->setChecked(m_profile.rememberPassword);
     m_autoLogin->setChecked(m_profile.autoLogin);
+    if (m_keepAlive)
+        m_keepAlive->setValue(m_profile.keepAliveSeconds);
     if (m_colorDots)
         m_colorDots->setColor(m_profile.color);
 }
 
 void ConnectionDialog::updateAuthSection()
 {
-    const bool keyAuth = m_auth->currentIndex() == 1;
-    m_passwordSection->setVisible(!keyAuth);
-    m_keySection->setVisible(keyAuth);
+    const int authIndex = m_auth->currentIndex();
+    m_passwordSection->setVisible(authIndex == 0);
+    m_keySection->setVisible(authIndex == 1);
+    m_agentSection->setVisible(authIndex == 2);
     if (m_mode == Mode::Edit) {
         m_save = true;
     } else {
@@ -343,11 +401,11 @@ void ConnectionDialog::updateAuthSection()
 
 void ConnectionDialog::updateAutoLoginState()
 {
-    const bool keyAuth = m_auth->currentIndex() == 1;
+    const int authIndex = m_auth->currentIndex();
     const bool saveEnabled = m_mode == Mode::Edit || m_saveToLibrary->isChecked();
     const bool canAutoLogin = saveEnabled
-                              && (keyAuth ? !m_keyPath->text().trimmed().isEmpty()
-                                          : m_remember->isChecked());
+                              && (authIndex == 1 ? !m_keyPath->text().trimmed().isEmpty()
+                                                 : (authIndex == 2 ? true : m_remember->isChecked()));
     m_autoLogin->setEnabled(canAutoLogin);
     m_autoLoginRow->setEnabled(canAutoLogin);
     if (!canAutoLogin && m_autoLogin->isChecked())
@@ -422,19 +480,29 @@ void ConnectionDialog::tryAccept(bool connectAfter)
     if (profile.name.isEmpty())
         profile.name = QStringLiteral("%1@%2").arg(profile.username, profile.host);
 
-    const bool keyAuth = m_auth->currentIndex() == 1;
-    profile.auth = keyAuth ? AuthType::PublicKey : AuthType::Password;
-    if (keyAuth) {
+    const int authIndex = m_auth->currentIndex();
+    if (authIndex == 2) {
+        profile.auth = AuthType::Agent;
+        profile.privateKeyPath.clear();
+        profile.setPassword(QString(), false);
+        profile.setPassphrase(QString(), false);
+        profile.rememberPassword = false;
+    } else if (authIndex == 1) {
+        profile.auth = AuthType::PublicKey;
         profile.privateKeyPath = m_keyPath->text().trimmed();
         profile.setPassword(QString(), false);
         profile.setPassphrase(m_passphrase->text(), m_remember->isChecked());
+        profile.rememberPassword = m_remember->isChecked();
     } else {
+        profile.auth = AuthType::Password;
         profile.privateKeyPath.clear();
         profile.setPassphrase(QString(), false);
         profile.setPassword(m_password->text(), m_remember->isChecked());
+        profile.rememberPassword = m_remember->isChecked();
     }
-    profile.rememberPassword = m_remember->isChecked();
 
+    if (m_keepAlive)
+        profile.keepAliveSeconds = m_keepAlive->value();
     m_save = (m_mode == Mode::Edit) || m_saveToLibrary->isChecked();
     profile.autoLogin = m_autoLogin->isChecked() && m_save;
     m_profile = profile;

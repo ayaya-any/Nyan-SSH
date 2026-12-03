@@ -28,6 +28,10 @@ public:
     bool showHiddenFiles = false;
     bool confirmOnExit = true;
     bool autoOpenFilePanel = false;
+    bool autoReconnect = true;
+    int maxReconnectAttempts = 5;
+    int keepAliveSeconds = 60;
+    bool autoSessionLog = false;
     QString lastLocalDirectory;
     QString lastTerminalFontFamily;
 

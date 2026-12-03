@@ -27,10 +27,18 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
                                         const QString &expected) {
         return askHostKey(keyType, fingerprint, expected);
     };
+    const auto keyboardCallback =
+        [this](const QString &name, const QString &instruction, const QStringList &prompts,
+               const QByteArray &echoMasks, const QStringList &prefills, QStringList *answers,
+               QString *error) {
+            return askKeyboardInteractive(name, instruction, prompts, echoMasks, prefills, answers,
+                                          error);
+        };
 
     setState(SshState::Authenticating, QStringLiteral("正在验证服务器身份"));
     QString error;
-    if (!m_connection.connect(config, expectedFingerprint, hostKeyCallback, &error)) {
+    if (!m_connection.connect(config, expectedFingerprint, hostKeyCallback, keyboardCallback,
+                              &error)) {
         const bool authIssue = !m_connection.allowedAuthMethods().isEmpty()
                                || error.contains(QStringLiteral("认证"));
         setState(SshState::Failed, error);
@@ -57,6 +65,7 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
 
     QElapsedTimer keepAliveTimer;
     keepAliveTimer.start();
+    int secondsToNextKeepAlive = config.keepAliveSeconds;
     QByteArray pending;
     QString disconnectReason = QStringLiteral("连接已关闭");
 
@@ -107,10 +116,18 @@ void SshWorker::start(const SshConfig &config, const QString &expectedFingerprin
             libssh2_channel_request_pty_size_ex(m_connection.channel(), cols, rows, 0, 0);
         }
 
-        if (keepAliveTimer.elapsed() > 20000) {
+        if (config.keepAliveSeconds > 0
+            && keepAliveTimer.elapsed() >= qMax(1, secondsToNextKeepAlive) * 1000) {
+            int nextKeepAlive = config.keepAliveSeconds;
+            const int keepAliveResult =
+                libssh2_keepalive_send(m_connection.session(), &nextKeepAlive);
+            if (keepAliveResult < 0 && keepAliveResult != LIBSSH2_ERROR_EAGAIN) {
+                disconnectReason = QStringLiteral("保活探测失败，连接可能已失效");
+                emit errorOccurred(disconnectReason);
+                break;
+            }
+            secondsToNextKeepAlive = nextKeepAlive > 0 ? nextKeepAlive : config.keepAliveSeconds;
             keepAliveTimer.restart();
-            int secondsToNext = 0;
-            libssh2_keepalive_send(m_connection.session(), &secondsToNext);
         }
 
         QThread::msleep(8);
@@ -154,6 +171,49 @@ bool SshWorker::askHostKey(const QString &keyType, const QString &fingerprint, c
     return accepted;
 }
 
+bool SshWorker::askKeyboardInteractive(const QString &name, const QString &instruction,
+                                       const QStringList &prompts, const QByteArray &echoMasks,
+                                       const QStringList &prefills, QStringList *answers, QString *error)
+{
+    {
+        QMutexLocker locker(&m_promptMutex);
+        m_keyboardPromptAnswered = false;
+        m_keyboardPromptAccepted = false;
+        m_keyboardPromptAnswers.clear();
+    }
+
+    emit keyboardInteractivePrompt(name, instruction, prompts, echoMasks, prefills);
+
+    QMutexLocker locker(&m_promptMutex);
+    int ticks = 0;
+    while (!m_keyboardPromptAnswered && !m_stop.load(std::memory_order_relaxed)) {
+        m_promptCondition.wait(&m_promptMutex, 200);
+        if (++ticks > 600) // two minutes for slow OTP entry
+            break;
+    }
+
+    const bool answered = m_keyboardPromptAnswered;
+    const bool accepted = m_keyboardPromptAccepted;
+    const QStringList responses = m_keyboardPromptAnswers;
+    m_keyboardPromptAnswered = false;
+    m_keyboardPromptAccepted = false;
+    m_keyboardPromptAnswers.clear();
+
+    if (!answered) {
+        if (error)
+            *error = QStringLiteral("键盘交互认证等待超时或连接已取消");
+        return false;
+    }
+    if (!accepted) {
+        if (error)
+            *error = QStringLiteral("已取消键盘交互认证");
+        return false;
+    }
+    if (answers)
+        *answers = responses;
+    return true;
+}
+
 QByteArray SshWorker::takePendingWrite()
 {
     QMutexLocker locker(&m_writeMutex);
@@ -182,6 +242,15 @@ void SshWorker::respondHostKey(bool accept)
 {
     QMutexLocker locker(&m_promptMutex);
     m_promptAnswer = accept;
+    m_promptCondition.wakeAll();
+}
+
+void SshWorker::respondKeyboardInteractive(bool accepted, const QStringList &answers)
+{
+    QMutexLocker locker(&m_promptMutex);
+    m_keyboardPromptAnswers = answers;
+    m_keyboardPromptAccepted = accepted;
+    m_keyboardPromptAnswered = true;
     m_promptCondition.wakeAll();
 }
 

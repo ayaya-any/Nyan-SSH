@@ -2,6 +2,7 @@
 
 #include "core/AppPaths.h"
 #include "core/SftpWorker.h"
+#include "ui/AuthDialogs.h"
 #include "ui/Dialogs.h"
 #include "ui/Icons.h"
 #include "ui/MaterialWidgets.h"
@@ -671,6 +672,8 @@ void FilePanel::createWorker()
     });
     connect(m_worker, &SftpWorker::opened, this, &FilePanel::handleOpened);
     connect(m_worker, &SftpWorker::openFailed, this, &FilePanel::handleOpenFailed);
+    connect(m_worker, &SftpWorker::keyboardInteractivePrompt, this,
+            &FilePanel::handleKeyboardInteractivePrompt);
     connect(m_worker, &SftpWorker::closed, this, [this] {
         if (!m_shuttingDown) {
             m_ready = false;
@@ -718,6 +721,7 @@ void FilePanel::destroyWorker()
     if (worker && thread) {
         if (thread->isRunning()) {
             worker->cancelTransfer(m_activeTransferId);
+            worker->cancelPrompt();
             QMetaObject::invokeMethod(worker, &SftpWorker::close, Qt::BlockingQueuedConnection);
             thread->quit();
             if (!thread->wait(8000)) {
@@ -763,6 +767,28 @@ void FilePanel::shutdown()
     m_ready = false;
 }
 
+void FilePanel::handleKeyboardInteractivePrompt(const QString &name, const QString &instruction,
+                                                const QStringList &prompts,
+                                                const QByteArray &echoMasks,
+                                                const QStringList &prefills)
+{
+    SftpWorker *worker = m_worker;
+    if (m_shuttingDown || !worker) {
+        if (worker)
+            worker->respondKeyboardInteractive(false, {});
+        return;
+    }
+
+    const QString target = QStringLiteral("%1@%2:%3")
+                               .arg(m_config.username, m_config.host)
+                               .arg(m_config.port);
+    KeyboardInteractiveDialog dialog(this, target, name, instruction, prompts, echoMasks, prefills);
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    if (m_worker != worker || m_shuttingDown)
+        return;
+    worker->respondKeyboardInteractive(accepted, accepted ? dialog.answers() : QStringList{});
+}
+
 void FilePanel::handleOpened(const QString &homePath, const QString &keyType)
 {
     Q_UNUSED(keyType);
@@ -781,6 +807,8 @@ void FilePanel::handleOpened(const QString &homePath, const QString &keyType)
 
 void FilePanel::handleOpenFailed(const QString &message)
 {
+    if (m_shuttingDown)
+        return;
     m_ready = false;
     m_entries.clear();
     if (m_model)

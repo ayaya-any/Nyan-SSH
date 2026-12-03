@@ -28,6 +28,7 @@ public:
     void enqueueWrite(const QByteArray &data);
     void requestResize(int cols, int rows);
     void respondHostKey(bool accept);
+    void respondKeyboardInteractive(bool accepted, const QStringList &answers);
     void requestStop();
 
     bool isStopping() const { return m_stop.load(std::memory_order_relaxed); }
@@ -35,6 +36,9 @@ public:
 signals:
     void stateChanged(nyan::SshState state, const QString &detail);
     void hostKeyPrompt(const QString &keyType, const QString &fingerprint, const QString &expectedFingerprint);
+    void keyboardInteractivePrompt(const QString &name, const QString &instruction,
+                                   const QStringList &prompts, const QByteArray &echoMasks,
+                                   const QStringList &prefills);
     void connected(const QString &keyType, const QString &fingerprint);
     void dataReceived(const QByteArray &data);
     void authenticationFailed(const QStringList &methods, const QString &message);
@@ -43,6 +47,9 @@ signals:
 
 private:
     bool askHostKey(const QString &keyType, const QString &fingerprint, const QString &expected);
+    bool askKeyboardInteractive(const QString &name, const QString &instruction,
+                                const QStringList &prompts, const QByteArray &echoMasks,
+                                const QStringList &prefills, QStringList *answers, QString *error);
     QByteArray takePendingWrite();
     void setState(SshState state, const QString &detail);
 
@@ -56,6 +63,9 @@ private:
     QMutex m_promptMutex;
     QWaitCondition m_promptCondition;
     std::optional<bool> m_promptAnswer;
+    bool m_keyboardPromptAnswered = false;
+    bool m_keyboardPromptAccepted = false;
+    QStringList m_keyboardPromptAnswers;
     bool m_started = false;
 };
 

@@ -16,12 +16,22 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     QTextStream out(stdout);
+    const bool useKeyboardInteractive =
+        app.arguments().contains(QStringLiteral("--kbdint"));
+    const bool usePasswordFallback =
+        app.arguments().contains(QStringLiteral("--fallback"));
+    quint16 port = 2222;
+    const QStringList arguments = app.arguments();
+    for (int index = 1; index + 1 < arguments.size(); ++index) {
+        if (arguments.at(index) == QStringLiteral("--port"))
+            port = static_cast<quint16>(arguments.at(index + 1).toUShort());
+    }
 
     SshConfig config;
     config.host = QStringLiteral("127.0.0.1");
-    config.port = 2222;
-    config.username = QStringLiteral("nyan");
-    config.auth = AuthType::Password;
+    config.port = port;
+    config.username = usePasswordFallback ? QStringLiteral("nyan-2fa") : QStringLiteral("nyan");
+    config.auth = useKeyboardInteractive ? AuthType::KeyboardInteractive : AuthType::Password;
     config.password = QStringLiteral("nyan123");
     config.terminalType = QStringLiteral("xterm-256color");
     config.cols = 90;
@@ -33,6 +43,7 @@ int main(int argc, char **argv)
 
     QString failure;
     bool prompted = false;
+    bool keyboardPrompted = false;
     bool connected = false;
     bool sawEcho = false;
     bool finished = false;
@@ -57,6 +68,24 @@ int main(int argc, char **argv)
         connected = true;
         worker->enqueueWrite(QByteArrayLiteral("echo worker-ok\r"));
     });
+    QObject::connect(worker, &SshWorker::keyboardInteractivePrompt, &app,
+                     [&](const QString &name, const QString &instruction,
+                         const QStringList &prompts, const QByteArray &echoMasks,
+                         const QStringList &prefills) {
+                         keyboardPrompted = true;
+                         out << "keyboard prompt: " << name << " prompts=" << prompts.size()
+                             << " prefills=" << prefills.size() << "\n";
+                         out.flush();
+                         if (prompts.size() != 2 || echoMasks.size() != 2
+                             || prefills.value(0) != QStringLiteral("nyan123")
+                             || echoMasks.at(0) != 0 || echoMasks.at(1) == 0) {
+                             stop(QStringLiteral("unexpected keyboard-interactive prompt"));
+                             worker->respondKeyboardInteractive(false, {});
+                             return;
+                         }
+                         worker->respondKeyboardInteractive(
+                             true, {QStringLiteral("nyan123"), QStringLiteral("654321")});
+                     });
     QObject::connect(worker, &SshWorker::dataReceived, &app, [&](const QByteArray &data) {
         if (data.contains("worker-ok") && !sawEcho) {
             sawEcho = true;
@@ -99,9 +128,11 @@ int main(int argc, char **argv)
         out << "FAIL: " << failure << "\n";
         return 1;
     }
-    if (!prompted || !connected || !sawEcho || !finished) {
+    if (!prompted || !connected || !sawEcho || !finished
+        || ((useKeyboardInteractive || usePasswordFallback) && !keyboardPrompted)) {
         out << "FAIL: prompted=" << prompted << " connected=" << connected
-            << " echo=" << sawEcho << " finished=" << finished << "\n";
+            << " echo=" << sawEcho << " finished=" << finished
+            << " keyboard=" << keyboardPrompted << "\n";
         return 1;
     }
     out << "ALL OK\n";

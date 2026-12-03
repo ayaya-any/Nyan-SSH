@@ -3,7 +3,9 @@
 #include "core/SftpTypes.h"
 #include "core/SshConnection.h"
 
+#include <QMutex>
 #include <QObject>
+#include <QWaitCondition>
 
 #include <atomic>
 
@@ -20,6 +22,8 @@ public:
     ~SftpWorker() override;
 
     void cancelTransfer(int id);
+    void cancelPrompt();
+    void respondKeyboardInteractive(bool accepted, const QStringList &answers);
 
 public slots:
     void open(const nyan::SshConfig &config, const QString &expectedFingerprint);
@@ -41,19 +45,33 @@ signals:
     void transferProgress(int id, qint64 done, qint64 total);
     void transferFinished(int id, bool ok, const QString &message);
     void errorOccurred(const QString &message);
+    void keyboardInteractivePrompt(const QString &name, const QString &instruction,
+                                   const QStringList &prompts, const QByteArray &echoMasks,
+                                   const QStringList &prefills);
 
 private:
     bool requireSftp(QString *error) const;
     bool removeRecursive(const QString &path, QString *error);
     QString sftpErrorText(const QString &context, int code = -1) const;
     bool transferCancelled(int id) const;
+    bool askKeyboardInteractive(const QString &name, const QString &instruction,
+                                const QStringList &prompts, const QByteArray &echoMasks,
+                                const QStringList &prefills, QStringList *answers, QString *error);
 
     SshConnection m_connection;
     LIBSSH2_SFTP *m_sftp = nullptr;
     QString m_homePath;
     std::atomic<int> m_cancelRequestedId{-1};
     std::atomic<int> m_activeTransferId{-1};
+    std::atomic<bool> m_stop{false};
     bool m_closing = false;
+
+    QMutex m_promptMutex;
+    QWaitCondition m_promptCondition;
+    bool m_keyboardPromptAnswered = false;
+    bool m_keyboardPromptAccepted = false;
+    bool m_keyboardPromptCancelled = false;
+    QStringList m_keyboardPromptAnswers;
 };
 
 } // namespace nyan

@@ -96,12 +96,28 @@ void SftpWorker::open(const SshConfig &config, const QString &expectedFingerprin
 {
     if (m_sftp)
         close();
+    m_stop.store(false, std::memory_order_relaxed);
+    {
+        QMutexLocker locker(&m_promptMutex);
+        m_keyboardPromptAnswered = false;
+        m_keyboardPromptAccepted = false;
+        m_keyboardPromptCancelled = false;
+        m_keyboardPromptAnswers.clear();
+    }
     m_closing = false;
     m_homePath.clear();
 
     const auto rejectHostKey = [](const QString &, const QString &, const QString &) { return false; };
+    const auto keyboardCallback =
+        [this](const QString &name, const QString &instruction, const QStringList &prompts,
+               const QByteArray &echoMasks, const QStringList &prefills, QStringList *answers,
+               QString *error) {
+            return askKeyboardInteractive(name, instruction, prompts, echoMasks, prefills, answers,
+                                          error);
+        };
     QString error;
-    if (!m_connection.connect(config, expectedFingerprint, rejectHostKey, &error)) {
+    if (!m_connection.connect(config, expectedFingerprint, rejectHostKey, keyboardCallback,
+                              &error)) {
         emit openFailed(error);
         return;
     }
@@ -127,6 +143,12 @@ void SftpWorker::close()
     if (m_closing)
         return;
     m_closing = true;
+    m_stop.store(true, std::memory_order_relaxed);
+    {
+        QMutexLocker locker(&m_promptMutex);
+        m_keyboardPromptCancelled = true;
+        m_promptCondition.wakeAll();
+    }
     m_cancelRequestedId.store(-1);
     if (m_sftp) {
         libssh2_sftp_shutdown(m_sftp);
@@ -134,6 +156,68 @@ void SftpWorker::close()
     }
     m_connection.disconnect();
     emit closed();
+}
+
+void SftpWorker::cancelPrompt()
+{
+    m_stop.store(true, std::memory_order_relaxed);
+    QMutexLocker locker(&m_promptMutex);
+    m_keyboardPromptCancelled = true;
+    m_promptCondition.wakeAll();
+}
+
+void SftpWorker::respondKeyboardInteractive(bool accepted, const QStringList &answers)
+{
+    QMutexLocker locker(&m_promptMutex);
+    m_keyboardPromptAnswers = answers;
+    m_keyboardPromptAccepted = accepted;
+    m_keyboardPromptAnswered = true;
+    m_promptCondition.wakeAll();
+}
+
+bool SftpWorker::askKeyboardInteractive(const QString &name, const QString &instruction,
+                                        const QStringList &prompts, const QByteArray &echoMasks,
+                                        const QStringList &prefills, QStringList *answers,
+                                        QString *error)
+{
+    {
+        QMutexLocker locker(&m_promptMutex);
+        m_keyboardPromptAnswered = false;
+        m_keyboardPromptAccepted = false;
+        m_keyboardPromptAnswers.clear();
+    }
+
+    emit keyboardInteractivePrompt(name, instruction, prompts, echoMasks, prefills);
+
+    QMutexLocker locker(&m_promptMutex);
+    int ticks = 0;
+    while (!m_keyboardPromptAnswered && !m_keyboardPromptCancelled
+           && !m_stop.load(std::memory_order_relaxed)) {
+        m_promptCondition.wait(&m_promptMutex, 200);
+        if (++ticks > 600)
+            break;
+    }
+
+    const bool answered = m_keyboardPromptAnswered;
+    const bool accepted = m_keyboardPromptAccepted;
+    const QStringList responses = m_keyboardPromptAnswers;
+    m_keyboardPromptAnswered = false;
+    m_keyboardPromptAccepted = false;
+    m_keyboardPromptAnswers.clear();
+
+    if (!answered) {
+        if (error)
+            *error = QStringLiteral("键盘交互认证等待超时或连接已取消");
+        return false;
+    }
+    if (!accepted) {
+        if (error)
+            *error = QStringLiteral("已取消键盘交互认证");
+        return false;
+    }
+    if (answers)
+        *answers = responses;
+    return true;
 }
 
 void SftpWorker::listDirectory(const QString &path)

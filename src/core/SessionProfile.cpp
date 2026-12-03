@@ -18,6 +18,8 @@ QString authToString(AuthType type)
         return QStringLiteral("key");
     case AuthType::KeyboardInteractive:
         return QStringLiteral("keyboard-interactive");
+    case AuthType::Agent:
+        return QStringLiteral("agent");
     }
     return QStringLiteral("password");
 }
@@ -28,6 +30,8 @@ AuthType authFromString(const QString &value)
         return AuthType::PublicKey;
     if (value == QStringLiteral("keyboard-interactive"))
         return AuthType::KeyboardInteractive;
+    if (value == QStringLiteral("agent") || value == QStringLiteral("ssh-agent"))
+        return AuthType::Agent;
     return AuthType::Password;
 }
 
@@ -118,8 +122,12 @@ bool SessionProfile::isUsableForAutoLogin() const
 {
     if (!autoLogin || host.trimmed().isEmpty() || username.trimmed().isEmpty())
         return false;
+    if (auth == AuthType::Agent)
+        return true;
     if (auth == AuthType::PublicKey)
         return !privateKeyPath.trimmed().isEmpty();
+    if (auth == AuthType::KeyboardInteractive)
+        return false;
     return rememberPassword && hasPassword();
 }
 
@@ -162,6 +170,7 @@ QJsonObject SessionProfile::toJson() const
     object.insert(QStringLiteral("color"), color);
     object.insert(QStringLiteral("rememberPassword"), rememberPassword);
     object.insert(QStringLiteral("autoLogin"), autoLogin);
+    object.insert(QStringLiteral("keepAliveSeconds"), keepAliveSeconds);
     object.insert(QStringLiteral("password"), rememberPassword ? m_passwordBlob : QString());
     object.insert(QStringLiteral("passphrase"), rememberPassword ? m_passphraseBlob : QString());
     object.insert(QStringLiteral("createdAt"), createdAt.toUTC().toString(Qt::ISODate));
@@ -185,6 +194,7 @@ SessionProfile SessionProfile::fromJson(const QJsonObject &object)
     profile.color = object.value(QStringLiteral("color")).toString();
     profile.rememberPassword = object.value(QStringLiteral("rememberPassword")).toBool(false);
     profile.autoLogin = object.value(QStringLiteral("autoLogin")).toBool(false);
+    profile.keepAliveSeconds = object.value(QStringLiteral("keepAliveSeconds")).toInt(-1);
     profile.m_passwordBlob = object.value(QStringLiteral("password")).toString();
     profile.m_passphraseBlob = object.value(QStringLiteral("passphrase")).toString();
     profile.createdAt = parseTime(object.value(QStringLiteral("createdAt")));

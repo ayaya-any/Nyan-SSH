@@ -15,6 +15,13 @@ tests/server/server.log
 tests/server/server.err.log
 tests/server/__pycache__/
 
+# Machine-local CMake presets
+CMakeUserPresets.json
+
+# Local agent scratch/build directories
+.dsh-work/
+.dsh-agent-build/
+
 # Editor and OS noise
 .vs/
 .vscode/

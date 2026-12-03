@@ -4,9 +4,12 @@
 
 > Material 风格 + VS2026 配色的 Windows SSH 客户端。
 
-基于 **CMake + Qt 6.12 + C++20** 构建，libssh2 通过 `FetchContent` 固定版本拉取，SSH 加密层使用 **OpenSSL**，支持交互式终端、SFTP 远端文件管理、会话记忆、Windows DPAPI 凭据加密与自动登录。
+基于 **CMake + Qt 6.12 + C++20** 构建，libssh2 通过 `FetchContent` 固定版本拉取，SSH 加密层使用 **OpenSSL**，支持交互式终端、SFTP 远端文件管理、SSH Agent / 2FA 认证、保活与自动重连、`~/.ssh/config` 导入、会话日志、Windows DPAPI 凭据加密与自动登录。
 
 ![欢迎页](docs/screenshots/welcome.png)
+
+与 Tabby、Electerm、mRemoteNG、PuTTY、WezTerm 等成熟开源客户端的能力对照和后续优先级见
+[docs/feature-comparison.md](docs/feature-comparison.md)。
 
 ## 功能
 
@@ -14,6 +17,8 @@
 - xterm-256color 伪终端，支持 16 色 / 256 色 / 24 位真彩色 ANSI SGR。
 - 自研 VT100/xterm 屏幕缓冲：光标定位、擦除、滚动区域、备用屏幕（vim/tmux）、宽字符与中文、标题（OSC 0/2）、窗口尺寸变更。
 - 可回滚历史（默认 5000 行），鼠标滚轮回看、选区复制、右键菜单、字号缩放。
+- **终端内查找**：`Ctrl+F` 打开查找条，实时统计并高亮回滚区和当前屏幕的全部匹配，支持上一个 / 下一个循环跳转。
+- **命令补全弹窗**：输入命令名时自动展示内置命令与会话历史的匹配项，支持前缀优先、模糊匹配、上下选择、Tab / Enter 接受和鼠标点击；已经输入完整命令时不会自动弹窗，无本地候选或光标位于参数位置时 Tab 仍交给远端 shell，保留原生参数/路径补全。
 - 输入映射完整：方向键 / Home / End / PgUp / PgDn / F1–F12、Ctrl 组合键、Alt 前缀、括号粘贴、中文输入法提交。
 - 关键序列：`Ctrl+Shift+C` 复制、`Ctrl+Shift+V` / `Shift+Insert` 粘贴、`Ctrl + 加号/减号/0` 缩放。
 
@@ -22,9 +27,18 @@
 - 密码和私钥口令使用 **Windows DPAPI**（当前用户绑定）加密后写入 `sessions.json`，绝不明文落盘。
 - **记住登录信息 / 自动登录**：启动时自动连接所有勾选自动登录且凭据完整的会话。
 - **会话延迟显示**：连接成功后每 5 秒探测一次到主机的 TCP 往返延迟，工具栏按延迟分级着色。
-- 支持密码与 **公钥认证**（libssh2 + OpenSSL，读取 PEM 格式 RSA / ECDSA / Ed25519 私钥，可选口令）。
+- 支持密码、**公钥认证**、**SSH Agent 认证** 与 **keyboard-interactive（2FA / 动态口令 / 堡垒机多轮问答）**。
+- 公钥认证读取 PEM 与 OpenSSH 新格式的 RSA / ECDSA / Ed25519 私钥，可选口令。
+- 密码认证失败且服务器声明支持 keyboard-interactive 时自动进入多轮问答，适配密码 + OTP 的常见 2FA 流程。
+- SSH Agent 支持 Windows OpenSSH Agent 命名管道和 `SSH_AUTH_SOCK`，私钥无需写入 Nyan SSH 配置。
 - **主机密钥 TOFU 校验**：首次连接弹出指纹确认，后续连接自动比对；密钥变化时显示红色告警，防止中间人攻击。
 - 认证失败时弹出密码/口令重试对话框，可选择把新凭据加密保存。
+
+### 连接可靠性
+- **可配置 SSH 保活**：默认每 60 秒发送保活请求，避免 NAT / 防火墙断开空闲会话；可在设置中关闭或调整。
+- **断线自动重连**：意外断开后按 2 / 4 / 8 / 16 / 30 秒指数退避重连，默认最多 5 次；认证失败或用户主动断开时不会误重连。
+- **会话日志**：工具栏一键记录原始终端输出到 `%APPDATA%\NyanSSH\logs`，也可在设置中开启自动记录。
+- **导入 OpenSSH 配置**：`Ctrl+Shift+I` 或右上角“更多”菜单导入 `~/.ssh/config`，支持 Host 通配/否定、Include、User、Port、IdentityFile 和 ServerAliveInterval，并按主机/端口/用户自动去重。
 
 ### 远端文件管理
 - 独立 SFTP 连接（不阻塞终端），目录浏览、面包屑式路径编辑、上级目录 / 主目录跳转。
@@ -123,7 +137,7 @@ cmake --build --preset release
 .\scripts\package.ps1 -Configuration Release -OpenSslRoot $env:OPENSSL_ROOT_DIR
 ```
 
-执行 `cmake --install`（内含 Qt 部署脚本）并输出 `dist\NyanSSH-0.1.1-win64.zip`。
+执行 `cmake --install`（内含 Qt 部署脚本）并输出 `dist\NyanSSH-0.2.0-win64.zip`。
 
 ## 自动发布
 
@@ -135,12 +149,12 @@ cmake --build --preset release
 1. 更新 `CMakeLists.txt` 中的 `project(NyanSSH VERSION ...)`，并提交到 `master`。
 2. 创建并推送标签：
    ```powershell
-   git tag -a v0.1.1 -m "Nyan SSH v0.1.1"
-   git push origin v0.1.1
+   git tag -a v0.2.0 -m "Nyan SSH v0.2.0"
+   git push origin v0.2.0
    ```
 3. Actions 会自动安装 Qt/OpenSSL，构建并执行单元与 SSH/SFTP 集成测试，然后生成 ZIP、SHA-256 校验文件和 Release。
 
-发布页会包含：标签/版本/提交、上一版本对比、版本亮点、本次提交列表、构建环境、下载文件与 SHA-256、安装步骤和已知限制。若仓库中存在 `docs/releases/<tag>.md`，其内容会作为“版本亮点”自动合入 Release 正文。标签版本必须与 `CMakeLists.txt` 中的工程版本一致（预发布标签如 `v0.1.1-beta.1` 匹配基础版本 `0.1.1`）。
+发布页会包含：标签/版本/提交、上一版本对比、版本亮点、本次提交列表、构建环境、下载文件与 SHA-256、安装步骤和已知限制。若仓库中存在 `docs/releases/<tag>.md`，其内容会作为“版本亮点”自动合入 Release 正文。标签版本必须与 `CMakeLists.txt` 中的工程版本一致（预发布标签如 `v0.2.0-beta.1` 匹配基础版本 `0.2.0`）。
 工作流添加前已经存在的 tag 不会回溯触发发布。
 
 ## 运行与数据
@@ -152,6 +166,7 @@ cmake --build --preset release
 | `sessions.json` | 会话列表；密码/口令为 DPAPI 密文 |
 | `known_hosts.json` | TOFU 主机密钥指纹 |
 | `settings.ini` | 主题、终端字体、字号、行为设置 |
+| `logs/*.log` | 会话日志（原始终端输出，含 ANSI 转义） |
 
 设置环境变量 `NYAN_SSH_HOME` 可把全部状态重定向到其他目录（测试/便携模式）：
 
@@ -165,12 +180,11 @@ $env:NYAN_SSH_HOME = "$PWD\.testdata\demo"
 # 直接打开某个会话
 NyanSSH.exe --connect nyan@127.0.0.1:2222 --password nyan123
 
-# 使用私钥（PEM 格式）
+# 使用私钥（PEM 或 OpenSSH 新格式）
 NyanSSH.exe --connect nyan@example.com --key $HOME\.ssh\id_rsa
 ```
 
-> OpenSSH 新版 `BEGIN OPENSSH PRIVATE KEY` 私钥需先转换为 PEM：
-> `ssh-keygen -p -m PEM -f id_rsa`。
+> 支持 PEM 与 `BEGIN OPENSSH PRIVATE KEY`。PuTTY `.ppk` 私钥暂不支持，可先导入 Pageant / OpenSSH Agent，或转换为 OpenSSH 格式。
 
 支持的位置参数 `user@host[:port]` 与 `--connect` 等价。凭据不会写入磁盘（除非在登录界面勾选“记住凭据”）。
 
@@ -180,9 +194,14 @@ NyanSSH.exe --connect nyan@example.com --key $HOME\.ssh\id_rsa
 | --- | --- |
 | `Ctrl+N` | 新建连接 |
 | `Ctrl+,` | 设置 |
+| `Ctrl+Shift+I` | 导入 OpenSSH 配置 |
 | `Ctrl+W` | 关闭当前标签页 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 切换标签页 |
 | `Ctrl+Shift+F` | 打开/关闭远端文件面板 |
+| `Ctrl+F` | 终端内查找 |
+| `Ctrl+Space` | 手动打开命令补全 |
+| `Tab` / `Enter` | 接受补全候选项（弹窗打开时） |
+| `Enter` / `Shift+Enter` | 查找下一个 / 上一个（查找条内） |
 | `Ctrl+Shift+C` / `Ctrl+Insert` | 复制终端选区 |
 | `Ctrl+Shift+V` / `Shift+Insert` | 粘贴到终端 |
 | `Ctrl + +` / `Ctrl + -` / `Ctrl + 0` | 放大 / 缩小 / 重置终端字号 |
@@ -203,9 +222,12 @@ python -m pip install paramiko
 
 | 目标 | 覆盖 |
 | --- | --- |
-| `nyan_tests` | DPAPI、会话 JSON、主机密钥存储、远程路径、ANSI 解析/滚动/宽字符/备用屏幕 |
+| `nyan_tests` | DPAPI、会话 JSON、认证类型、保活设置、SSH 配置解析、主机密钥存储、远程路径、ANSI 解析/滚动/宽字符/备用屏幕 |
+| `nyan_command_completion_test` | 命令前缀/模糊匹配、历史排序与去重、首词提取、结果上限 |
+| `nyan_terminal_completion_test` | Tab 弹出/接受、方向键选择、无候选回退、备用屏幕禁用、参数补全回退、历史记录 |
+| `nyan_terminal_search_test` | 终端查找、大小写、循环跳转与无匹配状态 |
 | `nyan_smoke` | libssh2 密码认证、PTY shell、SFTP 列表/下载/上传（密码与公钥两种认证） |
-| `nyan_ssh_worker_test` | 主机密钥交互回调、认证、Shell 读写、线程退出 |
+| `nyan_ssh_worker_test` | 主机密钥交互回调、密码认证、keyboard-interactive 两轮问答、密码失败后自动回退、Shell 读写、线程退出 |
 | `nyan_sftp_worker_test` | SFTP 建目录、上传、下载、重命名、递归删除 |
 | `nyan_ui_integration` | 真实 `FilePanel` + `SftpWorker`：目录双击跳转、上传后刷新列表 |
 
@@ -237,11 +259,14 @@ docs/          截图与设计产物
 
 ## 已知限制
 
-- 文件上传当前仅支持文件，不支持递归上传本地文件夹。
+- 文件传输当前以单文件为任务，尚未支持递归上传/下载本地或远端文件夹。
 - SFTP 传输队列同一时间只执行一个任务（可排队、可取消）。
-- 未实现端口转发、X11、SSH agent 转发和终端鼠标上报（vim/htop 可用键盘操作）。
-- 使用 libssh2 的 **OpenSSL** 加密后端：支持 RSA / ECDSA / Ed25519 密钥与主机密钥。
-- 私钥仅支持 PEM 格式；OpenSSH 新格式需先转为 PEM。认证方式为密码或公钥；不支持 keyboard-interactive / OTP 多因素认证。
+- 未实现端口转发（本地/远程/SOCKS5）、ProxyJump / ProxyCommand、X11、SSH Agent 转发和终端鼠标上报。
+- `~/.ssh/config` 中的 ProxyJump / ProxyCommand 会显示在导入备注中，但当前不会实际建立跳板连接。
+- 私钥支持 PEM 与 OpenSSH 新格式；不支持 PuTTY `.ppk`。SSH Agent 当前支持 Windows OpenSSH Agent / `SSH_AUTH_SOCK`，不支持 Pageant 专用协议。
+- 会话分组 / 标签、批量连接、配置同步与插件系统尚未实现。
+- 命令补全目前只覆盖命令名，不解析子命令、参数或远端文件路径；候选来自内置列表和当前会话历史，不扫描远端 `PATH`，历史也不会跨会话持久化。
+- 自动弹出依赖常见 shell 提示符标记（如 `$`、`#`、`%`、`❯`、`>`）；自定义提示符下仍可用 `Ctrl+Space` 或 Tab 手动触发。
 - 终端使用 Unicode 宽度近似算法，极端 emoji/组合字符可能与系统终端略有差异。
 - 当前应用仍仅支持 Windows：SSH 加密层已经使用可移植的 OpenSSL，但凭据存储仍依赖 DPAPI，窗口标题栏和打包脚本仍含 Win32/Windows 逻辑。要完整跨平台还需替换这些平台层。
 - 会话延迟为到主机的 TCP 连接往返近似值（每 5 秒一次），不是 SSH 协议内的 keepalive RTT；主机禁连或端口不可达时会显示 “—”。

@@ -94,6 +94,9 @@ private:
 
     void handleOpened(const QString &homePath, const QString &keyType);
     void handleOpenFailed(const QString &message);
+    void handleKeyboardInteractivePrompt(const QString &name, const QString &instruction,
+                                         const QStringList &prompts, const QByteArray &echoMasks,
+                                         const QStringList &prefills);
     void handleListing(const QString &path, const QVector<SftpEntry> &entries);
     void handleListingFailed(const QString &path, const QString &message);
     void handleOperation(const QString &operation, const QString &path, bool ok, const QString &message);

@@ -6,6 +6,7 @@
 #include <libssh2_sftp.h>
 
 #include <cstring>
+#include <cstdlib>
 #include <mutex>
 
 #ifdef Q_OS_WIN
@@ -71,6 +72,71 @@ void closeNativeSocket(int socket)
 QByteArray toSshString(const QString &value)
 {
     return value.toUtf8();
+}
+
+struct KeyboardInteractiveContext {
+    LIBSSH2_SESSION *session = nullptr;
+    const SshConnection::KeyboardInteractiveCallback *callback = nullptr;
+    QString storedPassword;
+    QString failure;
+};
+
+void keyboardInteractiveResponseCallback(const char *name, int nameLength,
+                                         const char *instruction, int instructionLength,
+                                         int promptCount,
+                                         const LIBSSH2_USERAUTH_KBDINT_PROMPT *prompts,
+                                         LIBSSH2_USERAUTH_KBDINT_RESPONSE *responses,
+                                         void **abstract)
+{
+    auto *context = abstract ? static_cast<KeyboardInteractiveContext *>(*abstract) : nullptr;
+    if (!context || !context->callback || promptCount <= 0 || !prompts || !responses)
+        return;
+
+    QStringList promptTexts;
+    QStringList prefills;
+    QByteArray echoMasks;
+    promptTexts.reserve(promptCount);
+    prefills.reserve(promptCount);
+    bool passwordPrefilled = false;
+    for (int index = 0; index < promptCount; ++index) {
+        const auto &prompt = prompts[index];
+        promptTexts.append(QString::fromUtf8(reinterpret_cast<const char *>(prompt.text),
+                                             static_cast<int>(prompt.length)));
+        echoMasks.append(prompt.echo ? char(1) : char(0));
+        QString prefill;
+        if (!prompt.echo && !passwordPrefilled && !context->storedPassword.isEmpty()) {
+            prefill = context->storedPassword;
+            passwordPrefilled = true;
+        }
+        prefills.append(prefill);
+    }
+
+    QStringList answers;
+    QString error;
+    const QString promptName = QString::fromUtf8(name, nameLength);
+    const QString promptInstruction = QString::fromUtf8(instruction, instructionLength);
+    if (!(*context->callback)(promptName, promptInstruction, promptTexts, echoMasks, prefills,
+                              &answers, &error)) {
+        context->failure = error.isEmpty() ? QStringLiteral("已取消键盘交互认证") : error;
+        return;
+    }
+
+    for (int index = 0; index < promptCount; ++index) {
+        const QByteArray answer = answers.value(index).toUtf8();
+        // libssh2_session_init() uses the default allocator, and libssh2 frees
+        // keyboard-interactive responses with that allocator after sending.
+        auto *memory = static_cast<char *>(std::malloc(static_cast<size_t>(answer.size()) + 1));
+        if (!memory) {
+            responses[index].text = nullptr;
+            responses[index].length = 0;
+            continue;
+        }
+        if (!answer.isEmpty())
+            std::memcpy(memory, answer.constData(), static_cast<size_t>(answer.size()));
+        memory[answer.size()] = '\0';
+        responses[index].text = memory;
+        responses[index].length = static_cast<unsigned int>(answer.size());
+    }
 }
 
 } // namespace
@@ -233,12 +299,14 @@ void SshConnection::cleanupSocket()
 }
 
 bool SshConnection::connect(const SshConfig &config, const QString &expectedFingerprint,
-                            const HostKeyCallback &hostKeyCallback, QString *error)
+                            const HostKeyCallback &hostKeyCallback,
+                            const KeyboardInteractiveCallback &keyboardInteractiveCallback, QString *error)
 {
     globalInit();
     disconnect();
 
     m_config = config;
+    m_keyboardInteractiveCallback = keyboardInteractiveCallback;
     m_lastErrorCode = 0;
     if (config.host.trimmed().isEmpty() || config.username.trimmed().isEmpty()) {
         if (error)
@@ -307,68 +375,231 @@ bool SshConnection::connect(const SshConfig &config, const QString &expectedFing
         return false;
     }
 
-    libssh2_keepalive_config(m_session, 1, 20);
+    libssh2_keepalive_config(m_session, 1, qBound(0, config.keepAliveSeconds, 3600));
     return true;
 }
 
 bool SshConnection::authenticate(const SshConfig &config, QString *error)
 {
-    const QByteArray user = toSshString(config.username);
-    int rc = 0;
+    m_allowedAuthMethods.clear();
+    QString primaryError;
 
-    switch (config.auth) {
-    case AuthType::Password:
-    case AuthType::KeyboardInteractive: {
-        const QByteArray password = toSshString(config.password);
-        rc = libssh2_userauth_password_ex(m_session, user.constData(), static_cast<unsigned int>(user.size()),
-                                          password.constData(), static_cast<unsigned int>(password.size()), nullptr);
-        break;
+    bool authenticated = false;
+    if (config.auth == AuthType::Agent) {
+        authenticated = authenticateAgent(config, config.username, &primaryError);
+    } else if (config.auth == AuthType::KeyboardInteractive) {
+        authenticated = authenticateKeyboardInteractive(config, config.username, &primaryError);
+    } else if (config.auth == AuthType::PublicKey) {
+        authenticated = authenticatePublicKey(config, config.username, &primaryError);
+    } else {
+        authenticated = authenticatePassword(config.username, config.password, &primaryError);
     }
-    case AuthType::PublicKey: {
-        const QString path = config.privateKeyPath;
-        if (path.isEmpty() || !QFileInfo::exists(path)) {
-            if (error)
-                *error = QStringLiteral("私钥文件不存在：%1").arg(path);
-            m_lastErrorCode = LIBSSH2_ERROR_FILE;
-            return false;
-        }
-        const QByteArray keyPath = path.toUtf8();
-        const QByteArray passphrase = config.passphrase.toUtf8();
-        rc = libssh2_userauth_publickey_fromfile_ex(m_session, user.constData(),
-                                                    static_cast<unsigned int>(user.size()), nullptr,
-                                                    keyPath.constData(),
-                                                    passphrase.isEmpty() ? nullptr : passphrase.constData());
-        break;
-    }
-    }
-
-    if (rc == 0) {
-        m_lastErrorCode = 0;
+    if (authenticated)
         return true;
-    }
 
-    m_lastErrorCode = rc;
-    char *methods = libssh2_userauth_list(m_session, user.constData(), static_cast<unsigned int>(user.size()));
-    if (methods) {
-        const QStringList parts = QString::fromLatin1(methods).split(QLatin1Char(','), Qt::SkipEmptyParts);
-        for (const QString &part : parts)
-            m_allowedAuthMethods.append(part.trimmed());
+    refreshAllowedAuthMethods(config.username);
+
+    // Password-only servers and keyboard-interactive servers are common on
+    // the same host (for example a password followed by an OTP prompt).  If
+    // the direct password attempt failed, transparently continue with the
+    // interactive method when the server advertises it.
+    if (config.auth == AuthType::Password
+        && m_allowedAuthMethods.contains(QStringLiteral("keyboard-interactive"))) {
+        QString interactiveError;
+        if (authenticateKeyboardInteractive(config, config.username, &interactiveError)) {
+            m_lastErrorCode = 0;
+            m_allowedAuthMethods.clear();
+            return true;
+        }
+        if (!interactiveError.isEmpty())
+            primaryError = interactiveError;
     }
 
     if (error) {
-        if (rc == LIBSSH2_ERROR_AUTHENTICATION_FAILED) {
-            *error = QStringLiteral("认证失败，请检查用户名与凭据");
-        } else if (rc == LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED) {
-            *error = QStringLiteral("私钥认证失败，服务器拒绝了该密钥");
-        } else if (rc == LIBSSH2_ERROR_FILE) {
-            *error = QStringLiteral("无法读取私钥文件（可能格式不受支持或口令错误）");
-        } else {
-            *error = lastErrorText(m_session, QStringLiteral("认证失败"));
+        if (primaryError.isEmpty())
+            primaryError = QStringLiteral("认证失败，请检查用户名与凭据");
+        if (!m_allowedAuthMethods.isEmpty()) {
+            primaryError += QStringLiteral("；服务器允许：%1")
+                                .arg(m_allowedAuthMethods.join(QStringLiteral(", ")));
         }
-        if (!m_allowedAuthMethods.isEmpty())
-            *error += QStringLiteral("；服务器允许：%1").arg(m_allowedAuthMethods.join(QStringLiteral(", ")));
+        *error = primaryError;
     }
     return false;
+}
+
+bool SshConnection::authenticatePassword(const QString &username, const QString &password, QString *error)
+{
+    const QByteArray user = toSshString(username);
+    const QByteArray secret = toSshString(password);
+    const int rc = libssh2_userauth_password_ex(
+        m_session, user.constData(), static_cast<unsigned int>(user.size()), secret.constData(),
+        static_cast<unsigned int>(secret.size()), nullptr);
+    m_lastErrorCode = rc;
+    if (rc == 0)
+        return true;
+    if (error) {
+        if (rc == LIBSSH2_ERROR_AUTHENTICATION_FAILED)
+            *error = QStringLiteral("密码认证失败，请检查用户名与密码");
+        else
+            *error = lastErrorText(m_session, QStringLiteral("密码认证失败"));
+    }
+    return false;
+}
+
+bool SshConnection::authenticatePublicKey(const SshConfig &config, const QString &username, QString *error)
+{
+    const QString path = config.privateKeyPath;
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        if (error)
+            *error = QStringLiteral("私钥文件不存在：%1").arg(path);
+        m_lastErrorCode = LIBSSH2_ERROR_FILE;
+        return false;
+    }
+
+    const QByteArray user = toSshString(username);
+    const QByteArray keyPath = path.toUtf8();
+    const QByteArray passphrase = config.passphrase.toUtf8();
+    const int rc = libssh2_userauth_publickey_fromfile_ex(
+        m_session, user.constData(), static_cast<unsigned int>(user.size()), nullptr,
+        keyPath.constData(), passphrase.isEmpty() ? nullptr : passphrase.constData());
+    m_lastErrorCode = rc;
+    if (rc == 0)
+        return true;
+
+    if (error) {
+        if (rc == LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED)
+            *error = QStringLiteral("私钥认证失败，服务器拒绝了该密钥");
+        else if (rc == LIBSSH2_ERROR_FILE)
+            *error = QStringLiteral("无法读取私钥文件（请检查格式、权限或口令）");
+        else
+            *error = lastErrorText(m_session, QStringLiteral("私钥认证失败"));
+    }
+    return false;
+}
+
+bool SshConnection::authenticateKeyboardInteractive(const SshConfig &config, const QString &username,
+                                                    QString *error)
+{
+    if (!m_keyboardInteractiveCallback) {
+        if (error)
+            *error = QStringLiteral("服务器要求键盘交互认证，但当前连接无法显示交互提示");
+        m_lastErrorCode = LIBSSH2_ERROR_AUTHENTICATION_FAILED;
+        return false;
+    }
+
+    KeyboardInteractiveContext context;
+    context.session = m_session;
+    context.callback = &m_keyboardInteractiveCallback;
+    context.storedPassword = config.password;
+
+    void **abstractSlot = libssh2_session_abstract(m_session);
+    void *previousAbstract = abstractSlot ? *abstractSlot : nullptr;
+    if (abstractSlot)
+        *abstractSlot = &context;
+
+    const QByteArray user = toSshString(username);
+    const int rc = libssh2_userauth_keyboard_interactive_ex(
+        m_session, user.constData(), static_cast<unsigned int>(user.size()),
+        keyboardInteractiveResponseCallback);
+
+    if (abstractSlot)
+        *abstractSlot = previousAbstract;
+
+    if (!context.failure.isEmpty()) {
+        if (error)
+            *error = context.failure;
+        m_lastErrorCode = LIBSSH2_ERROR_AUTHENTICATION_FAILED;
+        return false;
+    }
+    m_lastErrorCode = rc;
+    if (rc == 0)
+        return true;
+
+    if (error) {
+        if (rc == LIBSSH2_ERROR_AUTHENTICATION_FAILED)
+            *error = QStringLiteral("键盘交互认证失败，请检查动态口令或二次验证信息");
+        else
+            *error = lastErrorText(m_session, QStringLiteral("键盘交互认证失败"));
+    }
+    return false;
+}
+
+bool SshConnection::authenticateAgent(const SshConfig &config, const QString &username, QString *error)
+{
+    LIBSSH2_AGENT *agent = libssh2_agent_init(m_session);
+    if (!agent) {
+        if (error)
+            *error = QStringLiteral("无法初始化 SSH Agent");
+        m_lastErrorCode = LIBSSH2_ERROR_ALLOC;
+        return false;
+    }
+
+    const QByteArray identityPath = config.agentIdentityPath.toUtf8();
+    if (!identityPath.isEmpty())
+        libssh2_agent_set_identity_path(agent, identityPath.constData());
+
+    int rc = libssh2_agent_connect(agent);
+    if (rc != 0) {
+        if (error)
+            *error = QStringLiteral("无法连接 SSH Agent（请确认 Windows OpenSSH Agent 或 SSH_AUTH_SOCK 可用）");
+        m_lastErrorCode = rc;
+        libssh2_agent_free(agent);
+        return false;
+    }
+
+    rc = libssh2_agent_list_identities(agent);
+    if (rc != 0) {
+        if (error)
+            *error = lastErrorText(m_session, QStringLiteral("无法读取 SSH Agent 密钥列表"));
+        m_lastErrorCode = rc;
+        libssh2_agent_disconnect(agent);
+        libssh2_agent_free(agent);
+        return false;
+    }
+
+    const QByteArray user = toSshString(username);
+    struct libssh2_agent_publickey *identity = nullptr;
+    struct libssh2_agent_publickey *previous = nullptr;
+    bool attempted = false;
+    rc = 0;
+    while (libssh2_agent_get_identity(agent, &identity, previous) == 0) {
+        attempted = true;
+        rc = libssh2_agent_userauth(agent, user.constData(), identity);
+        if (rc == 0) {
+            m_lastErrorCode = 0;
+            libssh2_agent_disconnect(agent);
+            libssh2_agent_free(agent);
+            return true;
+        }
+        previous = identity;
+    }
+
+    if (error) {
+        *error = attempted ? QStringLiteral("SSH Agent 中的密钥均被服务器拒绝")
+                           : QStringLiteral("SSH Agent 中没有可用密钥，请先运行 ssh-add 加载密钥");
+    }
+    m_lastErrorCode = rc;
+    libssh2_agent_disconnect(agent);
+    libssh2_agent_free(agent);
+    return false;
+}
+
+void SshConnection::refreshAllowedAuthMethods(const QString &username)
+{
+    m_allowedAuthMethods.clear();
+    if (!m_session)
+        return;
+    const QByteArray user = toSshString(username);
+    char *methods = libssh2_userauth_list(m_session, user.constData(),
+                                          static_cast<unsigned int>(user.size()));
+    if (!methods)
+        return;
+    const QStringList parts = QString::fromLatin1(methods).split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString method = part.trimmed();
+        if (!method.isEmpty())
+            m_allowedAuthMethods.append(method);
+    }
 }
 
 bool SshConnection::openShell(QString *error)

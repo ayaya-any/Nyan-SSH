@@ -5,13 +5,19 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QKeySequence>
+#include <QListWidget>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QStyle>
+#include <QStyledItemDelegate>
+#include <QStyleOptionViewItem>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -22,6 +28,133 @@ namespace nyan::term {
 namespace {
 
 constexpr int kBlinkIntervalMs = 530;
+constexpr int kCompletionCommandRole = Qt::UserRole;
+constexpr int kCompletionKindRole = Qt::UserRole + 1;
+
+const QStringList &defaultCompletionCommands()
+{
+    static const QStringList commands = {
+        QStringLiteral("alias"),       QStringLiteral("ansible"),    QStringLiteral("apachectl"),
+        QStringLiteral("apt"),         QStringLiteral("apt-get"),    QStringLiteral("awk"),
+        QStringLiteral("base64"),      QStringLiteral("bash"),       QStringLiteral("brew"),
+        QStringLiteral("cal"),         QStringLiteral("cargo"),      QStringLiteral("cat"),
+        QStringLiteral("cd"),          QStringLiteral("chmod"),      QStringLiteral("chown"),
+        QStringLiteral("clear"),       QStringLiteral("cmake"),      QStringLiteral("cp"),
+        QStringLiteral("crontab"),     QStringLiteral("curl"),       QStringLiteral("date"),
+        QStringLiteral("df"),          QStringLiteral("dmesg"),      QStringLiteral("dnf"),
+        QStringLiteral("docker"),      QStringLiteral("du"),         QStringLiteral("echo"),
+        QStringLiteral("env"),         QStringLiteral("export"),     QStringLiteral("find"),
+        QStringLiteral("firewall-cmd"), QStringLiteral("free"),       QStringLiteral("git"),
+        QStringLiteral("go"),          QStringLiteral("grep"),       QStringLiteral("gzip"),
+        QStringLiteral("head"),        QStringLiteral("helm"),       QStringLiteral("history"),
+        QStringLiteral("htop"),        QStringLiteral("ifconfig"),   QStringLiteral("ip"),
+        QStringLiteral("iptables"),    QStringLiteral("java"),       QStringLiteral("journalctl"),
+        QStringLiteral("kubectl"),     QStringLiteral("less"),       QStringLiteral("ln"),
+        QStringLiteral("ls"),          QStringLiteral("lsof"),       QStringLiteral("make"),
+        QStringLiteral("md5sum"),      QStringLiteral("mkdir"),      QStringLiteral("mongosh"),
+        QStringLiteral("more"),        QStringLiteral("mount"),      QStringLiteral("mv"),
+        QStringLiteral("mysql"),       QStringLiteral("nano"),       QStringLiteral("netstat"),
+        QStringLiteral("nginx"),       QStringLiteral("nmap"),       QStringLiteral("node"),
+        QStringLiteral("npm"),         QStringLiteral("openssl"),    QStringLiteral("pacman"),
+        QStringLiteral("passwd"),      QStringLiteral("ping"),       QStringLiteral("pip3"),
+        QStringLiteral("pkill"),       QStringLiteral("podman"),     QStringLiteral("poweroff"),
+        QStringLiteral("ps"),          QStringLiteral("psql"),       QStringLiteral("python3"),
+        QStringLiteral("pwd"),         QStringLiteral("reboot"),     QStringLiteral("redis-cli"),
+        QStringLiteral("rm"),          QStringLiteral("rmdir"),      QStringLiteral("rsync"),
+        QStringLiteral("scp"),         QStringLiteral("screen"),     QStringLiteral("sed"),
+        QStringLiteral("service"),     QStringLiteral("sha256sum"),  QStringLiteral("shutdown"),
+        QStringLiteral("sort"),        QStringLiteral("source"),     QStringLiteral("ss"),
+        QStringLiteral("ssh"),         QStringLiteral("ssh-add"),    QStringLiteral("ssh-keygen"),
+        QStringLiteral("strace"),      QStringLiteral("su"),         QStringLiteral("sudo"),
+        QStringLiteral("systemctl"),   QStringLiteral("tail"),       QStringLiteral("tar"),
+        QStringLiteral("tee"),         QStringLiteral("terraform"),  QStringLiteral("tmux"),
+        QStringLiteral("top"),         QStringLiteral("touch"),      QStringLiteral("ufw"),
+        QStringLiteral("umount"),      QStringLiteral("uname"),      QStringLiteral("uniq"),
+        QStringLiteral("unzip"),       QStringLiteral("useradd"),    QStringLiteral("usermod"),
+        QStringLiteral("vim"),         QStringLiteral("watch"),      QStringLiteral("wc"),
+        QStringLiteral("wget"),        QStringLiteral("whoami"),     QStringLiteral("xargs"),
+        QStringLiteral("yum"),         QStringLiteral("zip"),
+    };
+    return commands;
+}
+
+class CompletionItemDelegate : public QStyledItemDelegate {
+public:
+    explicit CompletionItemDelegate(QObject *parent = nullptr)
+        : QStyledItemDelegate(parent)
+    {
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
+               const QModelIndex &index) const override
+    {
+        const ui::Palette &palette = ui::Theme::instance().palette();
+        const bool selected = option.state & QStyle::State_Selected;
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+
+        if (selected) {
+            QColor fill = palette.accent;
+            fill.setAlpha(52);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(fill);
+            painter->drawRoundedRect(QRectF(option.rect).adjusted(3, 2, -3, -2), 5, 5);
+        }
+
+        const QString command = index.data(kCompletionCommandRole).toString();
+        const QString kind = index.data(kCompletionKindRole).toString();
+        const QFont commandFont = ui::Theme::instance().monoFont(9.5);
+        const QFont kindFont = ui::Theme::instance().uiFont(8);
+
+        painter->setFont(commandFont);
+        painter->setPen(palette.text);
+        const int kindWidth = QFontMetrics(kindFont).horizontalAdvance(kind) + 20;
+        const QRect commandRect = option.rect.adjusted(12, 0, -kindWidth, 0);
+        painter->drawText(commandRect, Qt::AlignVCenter | Qt::AlignLeft,
+                          QFontMetrics(commandFont).elidedText(command, Qt::ElideRight,
+                                                               commandRect.width()));
+
+        painter->setFont(kindFont);
+        painter->setPen(palette.textMuted);
+        painter->drawText(option.rect.adjusted(0, 0, -12, 0), Qt::AlignVCenter | Qt::AlignRight,
+                          kind);
+        painter->restore();
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
+    {
+        const QFontMetrics metrics(ui::Theme::instance().monoFont(9.5));
+        return QSize(240, qMax(28, metrics.height() + 10));
+    }
+};
+
+int promptCommandStart(const QString &line, bool *detected)
+{
+    static const QStringList markers = {
+        QStringLiteral("$ "), QStringLiteral("# "), QStringLiteral("% "),
+        QStringLiteral("❯ "), QStringLiteral("λ "), QStringLiteral("> "),
+    };
+    int start = 0;
+    int markerPosition = -1;
+    int markerLength = 0;
+    for (const QString &marker : markers) {
+        const int position = line.indexOf(marker);
+        if (position < 0)
+            continue;
+        if (markerPosition < 0 || position < markerPosition
+            || (position == markerPosition && marker.size() > markerLength)) {
+            markerPosition = position;
+            markerLength = marker.size();
+        }
+    }
+    if (detected)
+        *detected = markerPosition >= 0;
+    if (markerPosition >= 0)
+        start = markerPosition + markerLength;
+    while (start < line.size() && line.at(start).isSpace())
+        ++start;
+    return start;
+}
 
 QByteArray keySequence(int key, bool applicationCursor)
 {
@@ -100,8 +233,38 @@ TerminalWidget::TerminalWidget(QWidget *parent)
         update();
     });
 
+    m_searchRefreshTimer = new QTimer(this);
+    m_searchRefreshTimer->setSingleShot(true);
+    m_searchRefreshTimer->setInterval(120);
+    connect(m_searchRefreshTimer, &QTimer::timeout, this, &TerminalWidget::rebuildSearchMatches);
+
+    m_completionModel.setBuiltInCommands(defaultCompletionCommands());
+    m_completionPopup = new QListWidget(this);
+    m_completionPopup->setObjectName(QStringLiteral("commandCompletionPopup"));
+    m_completionPopup->setFocusPolicy(Qt::NoFocus);
+    m_completionPopup->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_completionPopup->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_completionPopup->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_completionPopup->setUniformItemSizes(true);
+    m_completionPopup->setFrameShape(QFrame::NoFrame);
+    m_completionPopup->setMouseTracking(true);
+    m_completionPopup->setItemDelegate(new CompletionItemDelegate(m_completionPopup));
+    m_completionPopup->hide();
+    connect(m_completionPopup, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (item)
+            acceptCompletion(m_completionPopup->row(item));
+    });
+
+    m_completionRefreshTimer = new QTimer(this);
+    m_completionRefreshTimer->setSingleShot(true);
+    m_completionRefreshTimer->setInterval(30);
+    connect(m_completionRefreshTimer, &QTimer::timeout, this,
+            [this] { refreshCompletionPopup(false); });
+    updateCompletionPopupStyle();
+
     connect(&ui::Theme::instance(), &ui::Theme::changed, this, [this] {
         updateMetrics();
+        updateCompletionPopupStyle();
         update();
     });
 }
@@ -166,6 +329,9 @@ void TerminalWidget::feed(const QByteArray &data)
         const int delta = m_screen.totalLines() - previousTotal;
         m_scrollOffset = qBound(0, m_scrollOffset + qMax(0, delta), m_screen.scrollbackLines());
     }
+    if (!m_searchQuery.isEmpty())
+        scheduleSearchRefresh();
+    scheduleCompletionRefresh();
     update();
 }
 
@@ -173,6 +339,7 @@ void TerminalWidget::setFontFamily(const QString &family)
 {
     if (m_fontFamily == family)
         return;
+    hideCompletionPopup();
     m_fontFamily = family;
     updateMetrics();
     recomputeGrid();
@@ -184,6 +351,7 @@ void TerminalWidget::setFontSize(int pointSize)
     pointSize = qBound(7, pointSize, 32);
     if (pointSize == m_fontSize)
         return;
+    hideCompletionPopup();
     m_fontSize = pointSize;
     updateMetrics();
     recomputeGrid();
@@ -209,6 +377,10 @@ void TerminalWidget::resetScreen()
     m_hasSelection = false;
     m_selecting = false;
     m_lastTitle.clear();
+    hideCompletionPopup();
+    m_completionModel.clearHistory();
+    m_suppressedCompletionPrefix.clear();
+    clearSearch();
     recomputeGrid();
     update();
 }
@@ -217,6 +389,7 @@ void TerminalWidget::sendText(const QByteArray &data)
 {
     if (data.isEmpty())
         return;
+    hideCompletionPopup();
     scrollToBottom();
     emit inputData(data);
 }
@@ -239,6 +412,7 @@ void TerminalWidget::applyScroll(int deltaLines)
     const int updated = qBound(0, m_scrollOffset + deltaLines, maximum);
     if (updated == m_scrollOffset)
         return;
+    hideCompletionPopup();
     m_scrollOffset = updated;
     update();
 }
@@ -281,7 +455,397 @@ void TerminalWidget::clearScrollback()
 {
     m_screen.clearScrollback();
     m_scrollOffset = 0;
+    if (!m_searchQuery.isEmpty())
+        rebuildSearchMatches();
     update();
+}
+
+void TerminalWidget::setSearchQuery(const QString &query, bool caseSensitive)
+{
+    if (m_searchQuery == query && m_searchCaseSensitive == caseSensitive)
+        return;
+    m_searchQuery = query;
+    m_searchCaseSensitive = caseSensitive;
+    m_searchCurrent = -1;
+    rebuildSearchMatches();
+    if (!m_searchMatches.isEmpty())
+        scrollToCurrentSearchMatch();
+}
+
+bool TerminalWidget::findNextSearchResult(bool backward)
+{
+    if (m_searchMatches.isEmpty())
+        return false;
+    if (m_searchCurrent < 0) {
+        m_searchCurrent = backward ? m_searchMatches.size() - 1 : 0;
+    } else if (backward) {
+        m_searchCurrent = (m_searchCurrent - 1 + m_searchMatches.size()) % m_searchMatches.size();
+    } else {
+        m_searchCurrent = (m_searchCurrent + 1) % m_searchMatches.size();
+    }
+    scrollToCurrentSearchMatch();
+    notifySearchResults();
+    return true;
+}
+
+void TerminalWidget::clearSearch()
+{
+    const bool hadSearch = !m_searchQuery.isEmpty() || !m_searchMatches.isEmpty();
+    m_searchQuery.clear();
+    m_searchMatches.clear();
+    m_searchCurrent = -1;
+    if (m_searchRefreshTimer)
+        m_searchRefreshTimer->stop();
+    if (hadSearch)
+        notifySearchResults();
+    update();
+}
+
+void TerminalWidget::scheduleSearchRefresh()
+{
+    if (m_searchRefreshTimer && !m_searchRefreshTimer->isActive())
+        m_searchRefreshTimer->start();
+}
+
+void TerminalWidget::rebuildSearchMatches()
+{
+    int previousRow = -1;
+    int previousColumn = -1;
+    if (m_searchCurrent >= 0 && m_searchCurrent < m_searchMatches.size()) {
+        previousRow = m_searchMatches.at(m_searchCurrent).row;
+        previousColumn = m_searchMatches.at(m_searchCurrent).startColumn;
+    }
+
+    m_searchMatches.clear();
+    const QString needle = m_searchQuery;
+    if (needle.isEmpty()) {
+        m_searchCurrent = -1;
+        notifySearchResults();
+        update();
+        return;
+    }
+
+    const Qt::CaseSensitivity sensitivity =
+        m_searchCaseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const int total = m_screen.totalLines();
+    for (int row = 0; row < total; ++row) {
+        const QString text = m_screen.lineText(row);
+        if (text.isEmpty())
+            continue;
+
+        QVector<int> cellForCharacter;
+        cellForCharacter.reserve(text.size());
+        for (int col = 0; col < m_screen.columns(); ++col) {
+            const Cell &cell = m_screen.cellAt(row, col);
+            if (cell.width == 0 || cell.ch == 0)
+                continue;
+            const QString glyph = QString::fromUcs4(&cell.ch, 1);
+            for (int character = 0; character < glyph.size(); ++character)
+                cellForCharacter.append(col);
+        }
+
+        int offset = 0;
+        while (offset <= text.size() - needle.size()) {
+            const int index = text.indexOf(needle, offset, sensitivity);
+            if (index < 0)
+                break;
+            const int lastIndex = index + needle.size() - 1;
+            if (lastIndex < cellForCharacter.size()) {
+                const int startColumn = cellForCharacter.at(index);
+                const int endColumn = cellForCharacter.at(lastIndex);
+                m_searchMatches.append({row, startColumn, endColumn - startColumn + 1});
+            }
+            offset = index + qMax(1, needle.size());
+        }
+    }
+
+    m_searchCurrent = -1;
+    for (int index = 0; index < m_searchMatches.size(); ++index) {
+        if (m_searchMatches.at(index).row == previousRow
+            && m_searchMatches.at(index).startColumn == previousColumn) {
+            m_searchCurrent = index;
+            break;
+        }
+    }
+    if (m_searchCurrent < 0 && !m_searchMatches.isEmpty()) {
+        const int visibleTop = m_screen.screenTop() - m_scrollOffset;
+        const int visibleBottom = visibleTop + m_screen.rows() - 1;
+        for (int index = 0; index < m_searchMatches.size(); ++index) {
+            const int row = m_searchMatches.at(index).row;
+            if (row >= visibleTop && row <= visibleBottom) {
+                m_searchCurrent = index;
+                break;
+            }
+        }
+        if (m_searchCurrent < 0)
+            m_searchCurrent = m_searchMatches.size() - 1;
+    }
+    notifySearchResults();
+    update();
+}
+
+void TerminalWidget::scrollToCurrentSearchMatch()
+{
+    if (m_searchCurrent < 0 || m_searchCurrent >= m_searchMatches.size()
+        || m_screen.isAltScreen()) {
+        return;
+    }
+    const int matchRow = m_searchMatches.at(m_searchCurrent).row;
+    const int margin = qMax(1, m_screen.rows() / 3);
+    const int desiredTop = qBound(0, matchRow - margin, qMax(0, m_screen.totalLines() - 1));
+    m_scrollOffset = qBound(0, m_screen.screenTop() - desiredTop, m_screen.scrollbackLines());
+    update();
+}
+
+void TerminalWidget::notifySearchResults()
+{
+    emit searchResultsChanged(m_searchCurrent, m_searchMatches.size());
+}
+
+void TerminalWidget::setCompletionCommands(const QStringList &commands)
+{
+    m_completionModel.setBuiltInCommands(commands);
+    m_suppressedCompletionPrefix.clear();
+    refreshCompletionPopup(false);
+    update();
+}
+
+QString TerminalWidget::textBeforeCursor() const
+{
+    const int row = m_screen.absoluteRow(m_screen.cursorRow());
+    if (row < 0)
+        return {};
+
+    QString text;
+    const int endColumn = qBound(0, m_screen.cursorCol(), m_screen.columns());
+    for (int column = 0; column < endColumn; ++column) {
+        const Cell &cell = m_screen.cellAt(row, column);
+        if (cell.width == 0 || cell.ch == 0)
+            continue;
+        text.append(QString::fromUcs4(&cell.ch, 1));
+    }
+    return text;
+}
+
+QString TerminalWidget::currentInputLine() const
+{
+    const QString beforeCursor = textBeforeCursor();
+    if (beforeCursor.isEmpty())
+        return {};
+    const int start = promptCommandStart(beforeCursor, nullptr);
+    return beforeCursor.mid(start).trimmed();
+}
+
+TerminalWidget::CommandContext TerminalWidget::currentCommandContext() const
+{
+    CommandContext context;
+    if (m_screen.isAltScreen())
+        return context;
+
+    const QString beforeCursor = textBeforeCursor();
+    if (beforeCursor.isEmpty())
+        return context;
+
+    bool promptDetected = false;
+    const int start = promptCommandStart(beforeCursor, &promptDetected);
+    const QString commandLine = beforeCursor.mid(start);
+    if (commandLine.isEmpty() || commandLine.size() > 96)
+        return context;
+    if (commandLine.at(commandLine.size() - 1).isSpace())
+        return context;
+    for (const QChar character : commandLine) {
+        if (character.isSpace())
+            return context;
+        if (character == QChar(0x1B) || character.unicode() < 0x20)
+            return context;
+    }
+
+    context.valid = true;
+    context.promptDetected = promptDetected;
+    context.prefix = commandLine;
+    return context;
+}
+
+void TerminalWidget::scheduleCompletionRefresh()
+{
+    if (m_completionRefreshTimer && !m_completionRefreshTimer->isActive())
+        m_completionRefreshTimer->start();
+}
+
+void TerminalWidget::refreshCompletionPopup(bool force)
+{
+    if (!m_completionPopup)
+        return;
+    if (m_screen.isAltScreen() || m_scrollOffset != 0) {
+        hideCompletionPopup();
+        return;
+    }
+
+    const CommandContext context = currentCommandContext();
+    if (!context.valid || context.prefix.isEmpty()) {
+        m_suppressedCompletionPrefix.clear();
+        hideCompletionPopup();
+        return;
+    }
+    if (!m_suppressedCompletionPrefix.isEmpty()
+        && m_suppressedCompletionPrefix != context.prefix) {
+        m_suppressedCompletionPrefix.clear();
+    }
+    if (!force
+        && (m_suppressedCompletionPrefix == context.prefix || !context.promptDetected
+            || context.prefix.size() < 2)) {
+        hideCompletionPopup();
+        return;
+    }
+
+    const QVector<CommandSuggestion> suggestions =
+        m_completionModel.suggest(context.prefix, 8);
+    if (suggestions.isEmpty()) {
+        hideCompletionPopup();
+        return;
+    }
+    if (!force) {
+        for (const CommandSuggestion &suggestion : suggestions) {
+            if (suggestion.command.compare(context.prefix, Qt::CaseInsensitive) == 0) {
+                // Do not intercept Enter when the user already typed a complete
+                // command. Tab/Ctrl+Space can still force the popup open.
+                hideCompletionPopup();
+                return;
+            }
+        }
+    }
+
+    QString previousCommand;
+    if (QListWidgetItem *current = m_completionPopup->currentItem())
+        previousCommand = current->data(kCompletionCommandRole).toString();
+
+    m_completionPopup->clear();
+    int selectedRow = 0;
+    for (int index = 0; index < suggestions.size(); ++index) {
+        const CommandSuggestion &suggestion = suggestions.at(index);
+        auto *item = new QListWidgetItem(suggestion.command, m_completionPopup);
+        item->setData(kCompletionCommandRole, suggestion.command);
+        item->setData(kCompletionKindRole,
+                      suggestion.source == CommandSuggestionSource::History
+                          ? QStringLiteral("历史")
+                          : QStringLiteral("常用"));
+        item->setToolTip(suggestion.command);
+        if (!previousCommand.isEmpty() && suggestion.command == previousCommand)
+            selectedRow = index;
+    }
+    m_completionPopup->setCurrentRow(selectedRow);
+    updateCompletionPopupGeometry();
+    m_completionPopup->show();
+    m_completionPopup->raise();
+    m_completionPopup->scrollToItem(m_completionPopup->currentItem(),
+                                    QAbstractItemView::EnsureVisible);
+}
+
+bool TerminalWidget::showCompletionPopup(bool force)
+{
+    if (!m_completionPopup)
+        return false;
+    if (force)
+        m_suppressedCompletionPrefix.clear();
+    refreshCompletionPopup(force);
+    return m_completionPopup->isVisible();
+}
+
+bool TerminalWidget::acceptCompletion(int index)
+{
+    if (!m_completionPopup || index < 0 || index >= m_completionPopup->count())
+        return false;
+    const CommandContext context = currentCommandContext();
+    if (!context.valid || context.prefix.isEmpty())
+        return false;
+    const QString command =
+        m_completionPopup->item(index)->data(kCompletionCommandRole).toString();
+    if (command.isEmpty())
+        return false;
+
+    QByteArray payload;
+    payload.reserve(context.prefix.size() + command.size() + 2);
+    for (int character = 0; character < context.prefix.size(); ++character)
+        payload.append('\x7f');
+    payload.append(command.toUtf8());
+    payload.append(' ');
+
+    hideCompletionPopup();
+    sendText(payload);
+    return true;
+}
+
+void TerminalWidget::moveCompletionSelection(int delta)
+{
+    if (!m_completionPopup || m_completionPopup->count() <= 0)
+        return;
+    int row = m_completionPopup->currentRow();
+    if (row < 0)
+        row = 0;
+    const int count = m_completionPopup->count();
+    row = (row + delta) % count;
+    if (row < 0)
+        row += count;
+    m_completionPopup->setCurrentRow(row);
+    if (QListWidgetItem *item = m_completionPopup->currentItem())
+        m_completionPopup->scrollToItem(item, QAbstractItemView::EnsureVisible);
+}
+
+void TerminalWidget::hideCompletionPopup()
+{
+    if (m_completionPopup && m_completionPopup->isVisible())
+        m_completionPopup->hide();
+}
+
+void TerminalWidget::recordCurrentCommand()
+{
+    const QString line = currentInputLine();
+    if (line.isEmpty())
+        return;
+    m_completionModel.recordCommand(line);
+}
+
+void TerminalWidget::updateCompletionPopupGeometry()
+{
+    if (!m_completionPopup || m_completionPopup->count() <= 0)
+        return;
+    const int top = m_screen.screenTop() - m_scrollOffset;
+    const int cursorAbsoluteRow = m_screen.absoluteRow(m_screen.cursorRow());
+    if (cursorAbsoluteRow < top || cursorAbsoluteRow >= top + m_screen.rows()) {
+        hideCompletionPopup();
+        return;
+    }
+
+    const int visibleItems = qMin(8, m_completionPopup->count());
+    const int rowHeight = qMax(28, m_completionPopup->sizeHintForRow(0));
+    const int popupHeight = visibleItems * rowHeight + 10;
+    const int popupWidth = qBound(240, width() / 3, 380);
+    const int cursorX = m_paddingLeft + m_screen.cursorCol() * m_cellWidth;
+    const int cursorY = m_paddingTop
+                        + (cursorAbsoluteRow - top) * m_cellHeight;
+    int x = qBound(6, cursorX, qMax(6, width() - popupWidth - 6));
+    int y = cursorY + m_cellHeight + 2;
+    if (y + popupHeight > height() - m_paddingBottom)
+        y = cursorY - popupHeight - 2;
+    y = qBound(6, y, qMax(6, height() - popupHeight - 6));
+    m_completionPopup->setGeometry(x, y, popupWidth, popupHeight);
+}
+
+void TerminalWidget::updateCompletionPopupStyle()
+{
+    if (!m_completionPopup)
+        return;
+    const ui::Palette &palette = ui::Theme::instance().palette();
+    m_completionPopup->setStyleSheet(
+        QStringLiteral(
+            "QListWidget#commandCompletionPopup {"
+            "  background:%1; border:1px solid %2; border-radius:8px;"
+            "  padding:4px; outline:0;"
+            "}"
+            "QListWidget#commandCompletionPopup::item {"
+            "  background:transparent; border:none;"
+            "}")
+            .arg(palette.elevated.name(), palette.borderStrong.name()));
 }
 
 QSize TerminalWidget::sizeHint() const
@@ -438,6 +1002,17 @@ void TerminalWidget::paintEvent(QPaintEvent *)
             }
         }
 
+        for (int matchIndex = 0; matchIndex < m_searchMatches.size(); ++matchIndex) {
+            const SearchMatch &match = m_searchMatches.at(matchIndex);
+            if (match.row != absoluteRow)
+                continue;
+            const bool current = matchIndex == m_searchCurrent;
+            const QColor color = current ? palette.warning : palette.terminalSelection;
+            const QRectF matchRect(m_paddingLeft + match.startColumn * m_cellWidth, y,
+                                   match.columnCount * m_cellWidth, m_cellHeight);
+            painter.fillRect(matchRect.intersected(contentRect), blended(color, current ? 135 : 75));
+        }
+
         int currentStyle = -1;
         for (int col = 0; col < columns; ++col) {
             const Cell &cell = m_screen.cellAt(absoluteRow, col);
@@ -562,7 +1137,10 @@ void TerminalWidget::paintEvent(QPaintEvent *)
 void TerminalWidget::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
+    hideCompletionPopup();
     recomputeGrid();
+    if (!m_searchQuery.isEmpty())
+        scheduleSearchRefresh();
 }
 
 void TerminalWidget::keyPressEvent(QKeyEvent *event)
@@ -599,7 +1177,38 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event)
         return;
     }
 
+    if (m_completionPopup && m_completionPopup->isVisible()) {
+        if (key == Qt::Key_Down || key == Qt::Key_Up) {
+            moveCompletionSelection(key == Qt::Key_Down ? 1 : -1);
+            event->accept();
+            return;
+        }
+        if (key == Qt::Key_PageDown || key == Qt::Key_PageUp) {
+            moveCompletionSelection(key == Qt::Key_PageDown ? 5 : -5);
+            event->accept();
+            return;
+        }
+        if (key == Qt::Key_Tab || key == Qt::Key_Return || key == Qt::Key_Enter) {
+            int row = m_completionPopup->currentRow();
+            if (row < 0)
+                row = 0;
+            if (acceptCompletion(row)) {
+                event->accept();
+                return;
+            }
+        }
+        if (key == Qt::Key_Escape) {
+            const CommandContext context = currentCommandContext();
+            m_suppressedCompletionPrefix = context.prefix;
+            hideCompletionPopup();
+            event->accept();
+            return;
+        }
+        hideCompletionPopup();
+    }
+
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        recordCurrentCommand();
         sendText(QByteArrayLiteral("\r"));
         event->accept();
         return;
@@ -610,6 +1219,10 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event)
         return;
     }
     if (key == Qt::Key_Tab) {
+        if (!shift && !alt && showCompletionPopup(true)) {
+            event->accept();
+            return;
+        }
         sendText(QByteArrayLiteral("\t"));
         event->accept();
         return;
@@ -627,6 +1240,10 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event)
         return;
     }
     if (control && !shift && !alt && key == Qt::Key_Space) {
+        if (showCompletionPopup(true)) {
+            event->accept();
+            return;
+        }
         sendText(QByteArray(1, '\0'));
         event->accept();
         return;
@@ -686,6 +1303,7 @@ QVariant TerminalWidget::inputMethodQuery(Qt::InputMethodQuery query) const
 
 void TerminalWidget::mousePressEvent(QMouseEvent *event)
 {
+    hideCompletionPopup();
     if (event->button() == Qt::LeftButton) {
         setFocus(Qt::MouseFocusReason);
         const SelectionPoint point{selectionRowAt(event->position().toPoint().y()),
@@ -806,14 +1424,25 @@ void TerminalWidget::focusInEvent(QFocusEvent *event)
 void TerminalWidget::focusOutEvent(QFocusEvent *event)
 {
     m_focused = false;
+    hideCompletionPopup();
     m_blinkTimer->stop();
     m_cursorOn = true;
     update();
     QWidget::focusOutEvent(event);
 }
 
+bool TerminalWidget::focusNextPrevChild(bool next)
+{
+    Q_UNUSED(next);
+    // Tab and Shift+Tab are terminal input.  Without this override QWidget's
+    // default event handling runs focus traversal before keyPressEvent, so a
+    // real Tab press moves focus to the toolbar instead of reaching the shell.
+    return false;
+}
+
 void TerminalWidget::contextMenuEvent(QContextMenuEvent *event)
 {
+    hideCompletionPopup();
     showTerminalMenu(event->globalPos());
     event->accept();
 }
@@ -827,6 +1456,10 @@ void TerminalWidget::showTerminalMenu(const QPoint &globalPosition)
     QAction *pasteAction = menu.addAction(QStringLiteral("粘贴"));
     pasteAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")));
     QAction *selectAllAction = menu.addAction(QStringLiteral("全选"));
+    QAction *searchAction = menu.addAction(QStringLiteral("查找…"));
+    searchAction->setShortcut(QKeySequence::Find);
+    QAction *completionAction = menu.addAction(QStringLiteral("补全命令"));
+    completionAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Space));
     menu.addSeparator();
     QAction *clearAction = menu.addAction(QStringLiteral("清空回滚缓冲"));
     clearAction->setEnabled(m_screen.scrollbackLines() > 0);
@@ -844,6 +1477,10 @@ void TerminalWidget::showTerminalMenu(const QPoint &globalPosition)
         pasteClipboard();
     else if (chosen == selectAllAction)
         selectAll();
+    else if (chosen == searchAction)
+        emit searchRequested();
+    else if (chosen == completionAction)
+        showCompletionPopup(true);
     else if (chosen == clearAction)
         clearScrollback();
     else if (chosen == zoomInAction)

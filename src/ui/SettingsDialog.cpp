@@ -6,9 +6,11 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -69,9 +71,22 @@ SettingsDialog::SettingsDialog(QWidget *parent, const AppSettings &current)
 {
     setPreferredWidth(560);
     setSubtitle(QStringLiteral("外观、终端与文件管理偏好"));
-    contentLayout()->setSpacing(10);
 
-    contentLayout()->addWidget(sectionTitle(QStringLiteral("外观")));
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setMinimumHeight(470);
+    scroll->setMaximumHeight(570);
+    auto *bodyWidget = new QWidget;
+    auto *body = new QVBoxLayout(bodyWidget);
+    body->setContentsMargins(0, 0, 8, 0);
+    body->setSpacing(10);
+    scroll->setWidget(bodyWidget);
+    contentLayout()->setSpacing(8);
+    contentLayout()->addWidget(scroll);
+
+    body->addWidget(sectionTitle(QStringLiteral("外观")));
     auto *themeRow = new QWidget;
     auto *themeLayout = new QHBoxLayout(themeRow);
     themeLayout->setContentsMargins(0, 0, 0, 0);
@@ -83,7 +98,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const AppSettings &current)
     m_theme->setCurrentIndex(m_settings.theme == ThemeMode::Light ? 1 : 0, false);
     m_theme->setFixedWidth(240);
     themeLayout->addWidget(m_theme);
-    contentLayout()->addWidget(themeRow);
+    body->addWidget(themeRow);
 
     auto *opacityRow = new QWidget;
     auto *opacityLayout = new QHBoxLayout(opacityRow);
@@ -106,7 +121,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const AppSettings &current)
     m_opacityValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_opacityValue->setFont(Theme::instance().uiFont(8.5));
     opacityLayout->addWidget(m_opacityValue);
-    contentLayout()->addWidget(opacityRow);
+    body->addWidget(opacityRow);
 
     connect(m_opacity, &QSlider::valueChanged, this, [this](int value) {
         m_opacityValue->setText(QStringLiteral("%1%").arg(value));
@@ -132,7 +147,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const AppSettings &current)
     auto *clearBackground = new MButton(QStringLiteral("清除"), MButton::Variant::Text);
     clearBackground->setCompact(true);
     backgroundLayout->addWidget(clearBackground);
-    contentLayout()->addWidget(backgroundRow);
+    body->addWidget(backgroundRow);
 
     auto updateBackgroundLabel = [this, clearBackground] {
         const QString name = m_backgroundImage.isEmpty()
@@ -160,7 +175,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const AppSettings &current)
         updateBackgroundLabel();
     });
 
-    contentLayout()->addWidget(sectionTitle(QStringLiteral("终端")));
+    body->addWidget(sectionTitle(QStringLiteral("终端")));
     auto *fontRow = new QWidget;
     auto *fontLayout = new QHBoxLayout(fontRow);
     fontLayout->setContentsMargins(0, 0, 0, 0);
@@ -202,7 +217,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, const AppSettings &current)
     m_fontSize->setFixedWidth(110);
     sizeColumn->addWidget(m_fontSize);
     fontLayout->addLayout(sizeColumn);
-    contentLayout()->addWidget(fontRow);
+    body->addWidget(fontRow);
 
     auto *scrollbackRow = new QWidget;
     auto *scrollbackLayout = new QHBoxLayout(scrollbackRow);
@@ -223,36 +238,96 @@ SettingsDialog::SettingsDialog(QWidget *parent, const AppSettings &current)
     m_scrollback->setValue(m_settings.scrollbackLines);
     m_scrollback->setFixedWidth(130);
     scrollbackLayout->addWidget(m_scrollback);
-    contentLayout()->addWidget(scrollbackRow);
+    body->addWidget(scrollbackRow);
 
     m_copyOnSelect = new MSwitch;
     m_copyOnSelect->setChecked(m_settings.copyOnSelect);
-    contentLayout()->addWidget(switchRow(QStringLiteral("选择即复制"),
-                                         QStringLiteral("用鼠标选中终端文本后自动写入剪贴板"),
+    body->addWidget(switchRow(QStringLiteral("选择即复制"),
+                              QStringLiteral("用鼠标选中终端文本后自动写入剪贴板"),
                                          m_copyOnSelect));
 
-    contentLayout()->addWidget(sectionTitle(QStringLiteral("文件管理")));
+    body->addWidget(sectionTitle(QStringLiteral("连接可靠性")));
+    auto *keepAliveRow = new QWidget;
+    auto *keepAliveLayout = new QHBoxLayout(keepAliveRow);
+    keepAliveLayout->setContentsMargins(0, 0, 0, 0);
+    auto *keepAliveText = new QVBoxLayout;
+    keepAliveText->setSpacing(2);
+    auto *keepAliveTitle = new QLabel(QStringLiteral("SSH 保活间隔"));
+    keepAliveTitle->setFont(Theme::instance().uiFont(9.5, QFont::Medium));
+    auto *keepAliveHint = new QLabel(QStringLiteral("空闲时发送保活请求，避免 NAT / 防火墙断开；0 表示关闭"));
+    keepAliveHint->setProperty("role", QStringLiteral("muted"));
+    keepAliveHint->setFont(Theme::instance().uiFont(8.5));
+    keepAliveText->addWidget(keepAliveTitle);
+    keepAliveText->addWidget(keepAliveHint);
+    keepAliveLayout->addLayout(keepAliveText, 1);
+    m_keepAlive = new SettingsSpinBox;
+    m_keepAlive->setRange(0, 3600);
+    m_keepAlive->setSingleStep(10);
+    m_keepAlive->setValue(m_settings.keepAliveSeconds);
+    m_keepAlive->setSuffix(QStringLiteral(" 秒"));
+    m_keepAlive->setSpecialValueText(QStringLiteral("关闭"));
+    m_keepAlive->setFixedWidth(130);
+    keepAliveLayout->addWidget(m_keepAlive);
+    body->addWidget(keepAliveRow);
+
+    m_autoReconnect = new MSwitch;
+    m_autoReconnect->setChecked(m_settings.autoReconnect);
+    body->addWidget(switchRow(QStringLiteral("断线自动重连"),
+                              QStringLiteral("意外断开后按 2 / 4 / 8 / 16 / 30 秒退避重连"),
+                              m_autoReconnect));
+    auto *retryRow = new QWidget;
+    auto *retryLayout = new QHBoxLayout(retryRow);
+    retryLayout->setContentsMargins(0, 0, 0, 0);
+    auto *retryText = new QVBoxLayout;
+    retryText->setSpacing(2);
+    auto *retryTitle = new QLabel(QStringLiteral("最大重连次数"));
+    retryTitle->setFont(Theme::instance().uiFont(9.5, QFont::Medium));
+    auto *retryHint = new QLabel(QStringLiteral("达到次数后停止尝试并保留终端回滚内容"));
+    retryHint->setProperty("role", QStringLiteral("muted"));
+    retryHint->setFont(Theme::instance().uiFont(8.5));
+    retryText->addWidget(retryTitle);
+    retryText->addWidget(retryHint);
+    retryLayout->addLayout(retryText, 1);
+    m_reconnectAttempts = new SettingsSpinBox;
+    m_reconnectAttempts->setRange(0, 20);
+    m_reconnectAttempts->setValue(m_settings.maxReconnectAttempts);
+    m_reconnectAttempts->setSuffix(QStringLiteral(" 次"));
+    m_reconnectAttempts->setSpecialValueText(QStringLiteral("不重试"));
+    m_reconnectAttempts->setFixedWidth(130);
+    retryLayout->addWidget(m_reconnectAttempts);
+    body->addWidget(retryRow);
+    connect(m_autoReconnect, &QAbstractButton::toggled, this, [this](bool enabled) {
+        m_reconnectAttempts->setEnabled(enabled);
+    });
+    m_reconnectAttempts->setEnabled(m_autoReconnect->isChecked());
+
+    body->addWidget(sectionTitle(QStringLiteral("文件管理")));
     m_confirmDelete = new MSwitch;
     m_confirmDelete->setChecked(m_settings.confirmBeforeDelete);
-    contentLayout()->addWidget(switchRow(QStringLiteral("删除前确认"),
-                                         QStringLiteral("删除远程文件或文件夹时显示确认对话框"),
+    body->addWidget(switchRow(QStringLiteral("删除前确认"),
+                              QStringLiteral("删除远程文件或文件夹时显示确认对话框"),
                                          m_confirmDelete));
     m_showHidden = new MSwitch;
     m_showHidden->setChecked(m_settings.showHiddenFiles);
-    contentLayout()->addWidget(switchRow(QStringLiteral("显示隐藏文件"),
-                                         QStringLiteral("在远程文件列表中显示以 . 开头的文件"),
+    body->addWidget(switchRow(QStringLiteral("显示隐藏文件"),
+                              QStringLiteral("在远程文件列表中显示以 . 开头的文件"),
                                          m_showHidden));
     m_autoOpenPanel = new MSwitch;
     m_autoOpenPanel->setChecked(m_settings.autoOpenFilePanel);
-    contentLayout()->addWidget(switchRow(QStringLiteral("连接后自动打开文件面板"),
-                                         QStringLiteral("登录成功后立即建立 SFTP 会话"),
+    body->addWidget(switchRow(QStringLiteral("连接后自动打开文件面板"),
+                              QStringLiteral("登录成功后立即建立 SFTP 会话"),
                                          m_autoOpenPanel));
 
-    contentLayout()->addWidget(sectionTitle(QStringLiteral("应用")));
+    body->addWidget(sectionTitle(QStringLiteral("应用")));
+    m_autoSessionLog = new MSwitch;
+    m_autoSessionLog->setChecked(m_settings.autoSessionLog);
+    body->addWidget(switchRow(QStringLiteral("自动记录会话日志"),
+                              QStringLiteral("每次连接成功后把原始终端输出保存到应用数据目录 logs"),
+                              m_autoSessionLog));
     m_confirmExit = new MSwitch;
     m_confirmExit->setChecked(m_settings.confirmOnExit);
-    contentLayout()->addWidget(switchRow(QStringLiteral("退出前确认"),
-                                         QStringLiteral("仍有活动会话时询问是否退出"),
+    body->addWidget(switchRow(QStringLiteral("退出前确认"),
+                              QStringLiteral("仍有活动会话时询问是否退出"),
                                          m_confirmExit));
 
     auto *cancel = new MButton(QStringLiteral("取消"), MButton::Variant::Outlined);
@@ -266,9 +341,13 @@ SettingsDialog::SettingsDialog(QWidget *parent, const AppSettings &current)
         m_settings.terminalFontSize = m_fontSize->value();
         m_settings.scrollbackLines = m_scrollback->value();
         m_settings.copyOnSelect = m_copyOnSelect->isChecked();
+        m_settings.autoReconnect = m_autoReconnect->isChecked();
+        m_settings.maxReconnectAttempts = m_reconnectAttempts->value();
+        m_settings.keepAliveSeconds = m_keepAlive->value();
         m_settings.confirmBeforeDelete = m_confirmDelete->isChecked();
         m_settings.showHiddenFiles = m_showHidden->isChecked();
         m_settings.autoOpenFilePanel = m_autoOpenPanel->isChecked();
+        m_settings.autoSessionLog = m_autoSessionLog->isChecked();
         m_settings.confirmOnExit = m_confirmExit->isChecked();
         QDialog::accept();
     });

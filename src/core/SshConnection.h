@@ -19,6 +19,10 @@ class SshConnection {
 public:
     using HostKeyCallback = std::function<bool(const QString &keyType, const QString &fingerprint,
                                                const QString &expectedFingerprint)>;
+    using KeyboardInteractiveCallback =
+        std::function<bool(const QString &name, const QString &instruction, const QStringList &prompts,
+                           const QByteArray &echoMasks, const QStringList &prefills,
+                           QStringList *answers, QString *error)>;
 
     SshConnection();
     ~SshConnection();
@@ -30,8 +34,9 @@ public:
     static QString computeFingerprint(const QByteArray &keyBlob);
     static QString hostKeyTypeName(int type);
 
-    bool connect(const SshConfig &config, const QString &expectedFingerprint, const HostKeyCallback &hostKeyCallback,
-                 QString *error);
+    bool connect(const SshConfig &config, const QString &expectedFingerprint,
+                 const HostKeyCallback &hostKeyCallback,
+                 const KeyboardInteractiveCallback &keyboardInteractiveCallback, QString *error);
     bool openShell(QString *error);
     LIBSSH2_SFTP *openSftp(QString *error);
 
@@ -50,6 +55,11 @@ public:
 
 private:
     bool authenticate(const SshConfig &config, QString *error);
+    bool authenticatePassword(const QString &username, const QString &password, QString *error);
+    bool authenticatePublicKey(const SshConfig &config, const QString &username, QString *error);
+    bool authenticateKeyboardInteractive(const SshConfig &config, const QString &username, QString *error);
+    bool authenticateAgent(const SshConfig &config, const QString &username, QString *error);
+    void refreshAllowedAuthMethods(const QString &username);
     void cleanupSocket();
     static bool createSocket(const QString &host, quint16 port, qintptr *socketHandle, QString *error);
 
@@ -59,6 +69,7 @@ private:
     LIBSSH2_CHANNEL *m_channel = nullptr;
     HostKeyInfo m_hostKey;
     QStringList m_allowedAuthMethods;
+    KeyboardInteractiveCallback m_keyboardInteractiveCallback;
     SshConfig m_config;
     int m_lastErrorCode = 0;
 };

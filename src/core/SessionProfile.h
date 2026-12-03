@@ -25,6 +25,7 @@ public:
     QString color;
     bool rememberPassword = false;
     bool autoLogin = false;
+    int keepAliveSeconds = -1; ///< -1 uses the application default.
     QDateTime createdAt;
     QDateTime lastUsedAt;
 

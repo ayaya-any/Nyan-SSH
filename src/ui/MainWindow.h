@@ -46,6 +46,7 @@ private:
     void updateActiveCount();
 
     void newConnectionDialog();
+    void importSshConfig();
     void editProfile(const QString &id);
     void duplicateProfile(const QString &id);
     void deleteProfile(const QString &id);

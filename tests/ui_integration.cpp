@@ -57,7 +57,8 @@ int removeRemoteFile(const QString &fingerprint, const QString &remotePath)
     SshConnection connection;
     QString error;
     const auto accept = [](const QString &, const QString &, const QString &) { return true; };
-    if (!connection.connect(config, fingerprint, accept, &error))
+    if (!connection.connect(config, fingerprint, accept,
+                            SshConnection::KeyboardInteractiveCallback{}, &error))
         return 1;
     LIBSSH2_SFTP *sftp = connection.openSftp(&error);
     if (!sftp)

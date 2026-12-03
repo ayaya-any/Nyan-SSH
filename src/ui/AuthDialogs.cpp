@@ -11,6 +11,8 @@
 #include <QToolTip>
 #include <QVBoxLayout>
 
+#include <utility>
+
 namespace nyan::ui {
 
 HostKeyDialog::HostKeyDialog(QWidget *parent, const QString &host, quint16 port, const QString &keyType,
@@ -201,6 +203,101 @@ QString PasswordDialog::secret() const
 bool PasswordDialog::remember() const
 {
     return m_remember && m_remember->isChecked();
+}
+
+KeyboardInteractiveDialog::KeyboardInteractiveDialog(QWidget *parent, const QString &target,
+                                                     const QString &name,
+                                                     const QString &instruction,
+                                                     const QStringList &prompts,
+                                                     const QByteArray &echoMasks,
+                                                     const QStringList &prefills)
+    : MDialog(QStringLiteral("键盘交互认证"), parent)
+{
+    setSubtitle(target);
+    setPreferredWidth(520);
+
+    if (!instruction.trimmed().isEmpty()) {
+        auto *instructionLabel = new QLabel(instruction);
+        instructionLabel->setWordWrap(true);
+        instructionLabel->setTextFormat(Qt::PlainText);
+        instructionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        instructionLabel->setFont(Theme::instance().uiFont(9.5));
+        contentLayout()->addWidget(instructionLabel);
+    }
+
+    if (!name.trimmed().isEmpty()) {
+        auto *nameLabel = new QLabel(name);
+        nameLabel->setProperty("role", QStringLiteral("muted"));
+        nameLabel->setWordWrap(true);
+        nameLabel->setFont(Theme::instance().uiFont(9));
+        contentLayout()->addWidget(nameLabel);
+    }
+
+    const int count = prompts.isEmpty() ? 1 : prompts.size();
+    m_fields.reserve(count);
+    for (int index = 0; index < count; ++index) {
+        const QString prompt = prompts.value(index).trimmed();
+        const char echoFlag = index < echoMasks.size() ? echoMasks.at(index) : char(1);
+        const bool hidden = echoFlag == 0;
+        const QString label = prompt.isEmpty()
+                                  ? QStringLiteral("响应 %1").arg(index + 1)
+                                  : prompt;
+        auto *field = new MTextField(label, hidden ? QStringLiteral("lock") : QStringLiteral("edit"));
+        field->setPlaceholder(QStringLiteral("输入服务器要求的响应"));
+        field->setToolTip(prompt);
+        field->setPasswordMode(hidden);
+        if (index < prefills.size() && !prefills.at(index).isEmpty())
+            field->setText(prefills.at(index));
+        connect(field, &MTextField::returnPressed, this, [this, index] {
+            if (index + 1 < static_cast<int>(m_fields.size())) {
+                m_fields.at(index + 1)->lineEdit()->setFocus(Qt::TabFocusReason);
+            } else {
+                submit();
+            }
+        });
+        contentLayout()->addWidget(field);
+        m_fields.append(field);
+    }
+
+    auto *cancel = new MButton(QStringLiteral("取消"), MButton::Variant::Outlined);
+    connect(cancel, &QAbstractButton::clicked, this, &QDialog::reject);
+    auto *continueButton = new MButton(QStringLiteral("继续"), MButton::Variant::Filled);
+    connect(continueButton, &QAbstractButton::clicked, this, &KeyboardInteractiveDialog::submit);
+    addFooterButton(cancel);
+    addFooterButton(continueButton);
+
+    if (!m_fields.isEmpty()) {
+        auto *first = m_fields.first();
+        first->lineEdit()->setFocus(Qt::OtherFocusReason);
+        if (!first->text().isEmpty())
+            first->lineEdit()->selectAll();
+    }
+}
+
+QStringList KeyboardInteractiveDialog::answers() const
+{
+    QStringList result;
+    result.reserve(m_fields.size());
+    for (const MTextField *field : m_fields)
+        result.append(field ? field->text() : QString());
+    return result;
+}
+
+void KeyboardInteractiveDialog::submit()
+{
+    bool anyText = false;
+    for (MTextField *field : std::as_const(m_fields)) {
+        if (!field)
+            continue;
+        field->setError(false);
+        anyText = anyText || !field->text().isEmpty();
+    }
+    if (!anyText && !m_fields.isEmpty()) {
+        m_fields.first()->setError(true, QStringLiteral("请输入认证响应"));
+        m_fields.first()->lineEdit()->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    QDialog::accept();
 }
 
 } // namespace nyan::ui

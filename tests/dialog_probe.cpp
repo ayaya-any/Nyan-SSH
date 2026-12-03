@@ -4,6 +4,7 @@
 #include "core/AppSettings.h"
 #include "ui/AuthDialogs.h"
 #include "ui/ConnectionDialog.h"
+#include "ui/ImportSshConfigDialog.h"
 #include "ui/MaterialWidgets.h"
 #include "ui/SettingsDialog.h"
 #include "ui/Theme.h"
@@ -13,6 +14,7 @@
 #include <QFile>
 #include <QLabel>
 #include <QScreen>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -25,7 +27,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QApplication::setStyle(QStringLiteral("Fusion"));
     QApplication::setApplicationName(QStringLiteral("Nyan SSH"));
-    QApplication::setApplicationVersion(QStringLiteral("0.1.1"));
+    QApplication::setApplicationVersion(QStringLiteral("0.2.0"));
 
     const QStringList args = app.arguments();
     const QString mode = args.size() > 1 ? args.at(1) : QStringLiteral("settings");
@@ -40,6 +42,8 @@ int main(int argc, char **argv)
     background->resize(900, 760);
     background->move(80, 80);
     background->show();
+
+    QTemporaryDir importDir;
 
     MDialog *dialog = nullptr;
     if (dialogMode == QStringLiteral("settings")) {
@@ -66,6 +70,30 @@ int main(int argc, char **argv)
                                     QStringLiteral("nyan@127.0.0.1:2222"),
                                     QStringLiteral("认证失败，请检查用户名与凭据。服务器允许：password"),
                                     true);
+    } else if (dialogMode == QStringLiteral("kbdint")) {
+        dialog = new KeyboardInteractiveDialog(
+            background, QStringLiteral("nyan@127.0.0.1:2222"),
+            QStringLiteral("Keyboard-interactive authentication"),
+            QStringLiteral("Please complete the additional verification step."),
+            {QStringLiteral("Password: "), QStringLiteral("Verification code: ")},
+            QByteArray("\0\1", 2), {QStringLiteral("nyan123"), QString()});
+    } else if (dialogMode == QStringLiteral("import") && importDir.isValid()) {
+        const QString path = importDir.filePath(QStringLiteral("config"));
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            file.write("Host production\n"
+                       "  HostName 10.0.0.12\n"
+                       "  User deploy\n"
+                       "  Port 2222\n"
+                       "  ServerAliveInterval 30\n"
+                       "Host staging\n"
+                       "  HostName staging.example.com\n"
+                       "  User ops\n"
+                       "Host *\n"
+                       "  ServerAliveInterval 60\n");
+            file.close();
+        }
+        dialog = new ImportSshConfigDialog(background, path, {});
     }
 
     if (!dialog)

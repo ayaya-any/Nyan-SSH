@@ -4,12 +4,14 @@
 #include "core/SessionProfile.h"
 #include "core/SshTypes.h"
 
+#include <QFile>
 #include <QWidget>
 
 class QLabel;
 class QSplitter;
 class QStackedWidget;
 class QThread;
+class QTimer;
 class QVBoxLayout;
 
 namespace nyan {
@@ -29,6 +31,7 @@ class LatencyProbe;
 class MButton;
 class MIconButton;
 class MSpinner;
+class MTextField;
 
 class SessionTab : public QWidget {
     Q_OBJECT
@@ -81,6 +84,9 @@ private:
 
     void handleHostKeyPrompt(const QString &keyType, const QString &fingerprint,
                              const QString &expectedFingerprint);
+    void handleKeyboardInteractivePrompt(const QString &name, const QString &instruction,
+                                         const QStringList &prompts, const QByteArray &echoMasks,
+                                         const QStringList &prefills);
     void handleAuthenticationFailed(const QStringList &methods, const QString &message);
     bool promptForSecret(bool retry, const QString &error, const QStringList &methods);
     void rememberSecret(const QString &secret, bool remember);
@@ -89,6 +95,16 @@ private:
     void openFilePanel();
     void closeFilePanelSession();
     SshConfig buildConfig() const;
+
+    bool scheduleReconnect(const QString &reason);
+    void cancelReconnect();
+    void resetReconnect();
+    void startSessionLog(bool automatic);
+    void stopSessionLog();
+    void toggleSessionLog();
+    void appendSessionLog(const QByteArray &data);
+    void setSearchVisible(bool visible);
+    void updateSearchStatus(int currentIndex, int total);
 
     SessionProfile m_profile;
     SessionStore *m_sessions = nullptr;
@@ -109,6 +125,13 @@ private:
     bool m_promptingSecret = false;
     bool m_destroying = false;
     bool m_detached = false;
+    bool m_userDisconnect = false;
+    bool m_authFailure = false;
+    bool m_cancelledInteractive = false;
+    int m_reconnectAttempt = 0;
+    QTimer *m_reconnectTimer = nullptr;
+    QFile m_logFile;
+    bool m_logging = false;
 
     QLabel *m_statusDot = nullptr;
     QLabel *m_stateLabel = nullptr;
@@ -121,6 +144,7 @@ private:
     MIconButton *m_securityButton = nullptr;
     MIconButton *m_sftpButton = nullptr;
     MIconButton *m_popoutButton = nullptr;
+    MIconButton *m_logButton = nullptr;
     MIconButton *m_reconnectButton = nullptr;
     MIconButton *m_disconnectButton = nullptr;
     QStackedWidget *m_stack = nullptr;
@@ -135,6 +159,13 @@ private:
     term::TerminalWidget *m_terminal = nullptr;
     FilePanel *m_filePanel = nullptr;
     QSplitter *m_splitter = nullptr;
+
+    QWidget *m_searchBar = nullptr;
+    MTextField *m_searchField = nullptr;
+    QLabel *m_searchStatus = nullptr;
+    MIconButton *m_searchPrevious = nullptr;
+    MIconButton *m_searchNext = nullptr;
+    MIconButton *m_searchClose = nullptr;
 };
 
 } // namespace nyan::ui
